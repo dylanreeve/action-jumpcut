@@ -1,0 +1,41 @@
+# jumpcut
+
+A lightweight command-line tool that scans a lightweight **proxy video** exported from DaVinci Resolve alongside the timeline's **FCP 7 XML** (`xmeml`), detects sections of interest (e.g., horses jumping in a showjumping arena), and writes a trimmed DaVinci Resolve XML timeline pointing back to the original full-resolution source files.
+
+## Workflow
+
+1. In DaVinci Resolve, drop a camera card's GoPro clips onto a timeline.
+2. Export the timeline as **FCP 7 XML** (`File -> Export -> Timeline...` -> `.xml`).
+3. Render a lightweight proxy video of that timeline (recommended: **`640x360` H.264 MP4**, matching the timeline frame rate, audio disabled).
+4. Run `jumpcut`:
+   ```powershell
+   .\jumpcut.cmd "examples\261129_GP1.mp4" "examples\261129_GP1.xml"
+   ```
+   _(If the XML has the same filename stem and sits beside the MP4, you can omit the second argument: `.\jumpcut.cmd "examples\261129_GP1.mp4"`.)_
+5. Import the generated `<filename>_highlights_t<threshold>.xml` back into DaVinci Resolve (`File -> Import -> Timeline...`). All cuts link directly to the original 4K 50fps clips with realtime 25fps playback, linked stereo audio, and `Jump N` peak-motion markers preserved.
+
+## Features
+
+- **Responsive progress feedback**: Displays a live progress bar, percentage, decode speed, ETA, and live count of detected events while scanning.
+- **Automatic analysis caching**: Saves `<filename>.analysis.json` (with file size, modification time, sample rate, and ROI metadata) and automatically reuses it on subsequent runs so you can re-tune `--threshold`, `--sensitivity`, `--pre`, or `--post` in <1 second. Pass `--reanalyze` to force a fresh video scan.
+- **Threshold-tagged timelines & filenames**: Default sequence title (`"<name> - Highlights (t=5.5)"`) and output XML (`<timeline>_highlights_t5.5.xml`) include the active motion threshold for easy comparison in Resolve.
+- **Cut-aware motion detection**: Automatically resets the background model at every clip cut in the XML so hard cuts between recordings never trigger false-positive spikes.
+- **Rate-preserving XML slicing**: Keeps `<clipitem>` edit points in the project frame rate (e.g. `25fps`) while retaining `<file>` source rates (e.g. `50fps`) so the re-imported highlights timeline will match the original timeline's playback speed.
+
+## Requirements
+
+- **Node.js** 20+
+- **FFmpeg & FFprobe** — automatically discovered from `PATH`, `FFMPEG_PATH`, or common Windows locations.
+
+## Common Commands
+
+```powershell
+# Initial scan (uses 261129_GP1.xml located with the video file, writes 261129_GP1.analysis.json and 261129_GP1_highlights_t5.5.xml)
+.\jumpcut.cmd "examples\261129_GP1.mp4"
+
+# Instant re-tuning (auto-reuses 261129_GP1.analysis.json -> writes 261129_GP1_highlights_t20.xml) with longer pre- and post-roll margins.
+.\jumpcut.cmd "examples\261129_GP1.mp4" --threshold 20 --pre 5 --post 10
+
+# Force a fresh scan of the proxy video
+.\jumpcut.cmd "examples\261129_GP1.mp4" "examples\261129_GP1.xml" --reanalyze
+```
