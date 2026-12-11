@@ -9,9 +9,14 @@ A lightweight command-line tool that scans a lightweight **proxy video** exporte
 3. Render a lightweight proxy video of that timeline (recommended: **`640x360` H.264 MP4**, matching the timeline frame rate, audio disabled).
 4. Run `jumpcut`:
    ```powershell
+   # Windows
    .\jumpcut.cmd "examples\261129_GP1.mp4" "examples\261129_GP1.xml"
    ```
-   _(If the XML has the same filename stem and sits beside the MP4, you can omit the second argument: `.\jumpcut.cmd "examples\261129_GP1.mp4"`.)_
+   ```bash
+   # macOS / Linux
+   ./jumpcut.sh "examples/261129_GP1.mp4" "examples/261129_GP1.xml"
+   ```
+   _(If the XML has the same filename stem and sits beside the MP4, you can omit the second argument.)_
 5. Import the generated `<filename>_highlights_t<threshold>.xml` back into DaVinci Resolve (`File -> Import -> Timeline...`). All cuts link directly to the original 4K 50fps clips with realtime 25fps playback, linked stereo audio, and `Jump N` peak-motion markers preserved.
 
 ## Features
@@ -24,8 +29,21 @@ A lightweight command-line tool that scans a lightweight **proxy video** exporte
 
 ## Requirements
 
-- **Node.js** 20+
-- **FFmpeg & FFprobe** — automatically discovered from `PATH`, `FFMPEG_PATH`, or common Windows locations.
+- **Node.js** 20+ (download from https://nodejs.org — no install step needed beyond that)
+- **FFmpeg & FFprobe** — automatically discovered from `PATH`, `FFMPEG_PATH`/`FFPROBE_PATH`, or common per-platform locations.
+
+Supported on **Windows**, **macOS**, and **Linux**.
+
+## Getting Started (no npm install)
+
+`jumpcut` is distributed as a plain zip — there is nothing to install and no npm commands to learn.
+
+1. Download a build of **Node.js 20+** for your OS from https://nodejs.org and make sure `node` is on your `PATH`.
+2. Download a build of **FFmpeg** for your OS (e.g. https://ffmpeg.org/download.html) and make sure `ffmpeg` and `ffprobe` are on your `PATH` (jumpcut also checks common install locations automatically).
+3. Download and unzip the `jumpcut` release.
+4. Run the wrapper for your platform from inside the unzipped folder:
+   - **Windows**: `jumpcut.cmd`
+   - **macOS / Linux**: `./jumpcut.sh` (run `chmod +x jumpcut.sh` once if your zip tool dropped the executable bit)
 
 ## Command Reference
 
@@ -59,7 +77,7 @@ jumpcut --from-analysis <analysis.json> [options]
 | `--gap`           |       | Empty gap inserted between separate events on timeline (seconds)                         | `0`                                      |
 | `--sample-fps`    |       | Frames per second to analyze in proxy                                                    | `4`                                      |
 | `--keyframes`     |       | Decode proxy keyframes only                                                              | `false`                                  |
-| `--hwaccel`       |       | FFmpeg hardware decode: `none` \| `auto` \| `d3d11va` \| `cuda`                          | `none`                                   |
+| `--hwaccel` | | FFmpeg hardware decode: `none` \| `auto` \| platform name (Windows: `d3d11va`, `cuda`; macOS: `videotoolbox`; Linux: `vaapi`) | `none` |
 | `--roi`           |       | Normalized detection area 0..1 where 0.5 is the center of frame (e.g. `0.1,0.2,0.8,0.8`) | full frame                               |
 | `--no-markers`    |       | Omit peak-motion timeline markers from output XML                                        | `false`                                  |
 | `--reanalyze`     |       | Ignore cached `<proxy>.analysis.json` and re-scan proxy video                            | `false`                                  |
@@ -81,9 +99,12 @@ jumpcut --from-analysis <analysis.json> [options]
 
 ## Common Commands
 
+Examples below use the Windows wrapper (`jumpcut.cmd`). On macOS/Linux, use `./jumpcut.sh` with the same arguments (forward slashes in paths).
+
 ```powershell
 # Initial scan (uses 261129_GP1.xml located with the video file, writes 261129_GP1.analysis.json and 261129_GP1_highlights_t5.5.xml)
 .\jumpcut.cmd "examples\261129_GP1.mp4"
+# macOS/Linux: ./jumpcut.sh "examples/261129_GP1.mp4"
 
 # Instant re-tuning (auto-reuses 261129_GP1.analysis.json -> writes 261129_GP1_highlights_t20.xml) with longer pre- and post-roll margins.
 .\jumpcut.cmd "examples\261129_GP1.mp4" --threshold 20 --pre 5 --post 10
@@ -95,7 +116,7 @@ jumpcut --from-analysis <analysis.json> [options]
 .\jumpcut.cmd "examples\261129_GP1.mp4" --sensitivity high -o my_highlights.xml
 
 # Analyze only a region of interest (center 80% of frame)
-.\jumpcut.cmd "examples\261129_GP1.mp4" --roi 0.1,0.1,0.9,0.9
+.\jumpcut.cmd "examples\261129_GP1.mp4" --roi 0.1,0.1,0.8,0.8
 
 # Export peak thumbnails for review
 .\jumpcut.cmd "examples\261129_GP1.mp4" --export-stills ./stills
@@ -106,6 +127,6 @@ jumpcut --from-analysis <analysis.json> [options]
 # Re-segment from a cached analysis with different threshold
 .\jumpcut.cmd --from-analysis "examples\261129_GP1.analysis.json" --threshold 15
 
-# Use hardware acceleration (Windows with NVIDIA GPU)
+# Use hardware acceleration (Windows with NVIDIA GPU: --hwaccel cuda; macOS: --hwaccel auto; Linux: --hwaccel vaapi)
 .\jumpcut.cmd "examples\261129_GP1.mp4" --hwaccel cuda
 ```

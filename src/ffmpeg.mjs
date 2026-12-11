@@ -5,11 +5,26 @@ import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
 
+export const IS_WINDOWS = process.platform === "win32";
+export const IS_MACOS = process.platform === "darwin";
+
 const WINDOWS_FFMPEG_DIRS = [
   "C:\\ffmpeg\\bin",
   "C:\\Program Files\\ffmpeg\\bin",
   "C:\\Program Files (x86)\\ffmpeg\\bin",
   "C:\\ProgramData\\chocolatey\\bin",
+];
+
+const MACOS_FFMPEG_DIRS = [
+  "/opt/homebrew/bin",
+  "/usr/local/bin",
+  "/usr/bin",
+];
+
+const LINUX_FFMPEG_DIRS = [
+  "/usr/bin",
+  "/usr/local/bin",
+  "/opt/ffmpeg/bin",
 ];
 
 async function isExecutableFile(candidate) {
@@ -22,7 +37,7 @@ async function isExecutableFile(candidate) {
 }
 
 /**
- * Locate ffmpeg or ffprobe executable across explicit override, env vars, PATH, and known Windows locations.
+ * Locate ffmpeg or ffprobe executable across explicit override, env vars, PATH, and known per-platform locations.
  *
  * @param {'ffmpeg'|'ffprobe'} toolName
  * @param {string} [explicitPath]
@@ -58,9 +73,15 @@ export async function resolveBinary(toolName, explicitPath) {
     }
   }
 
-  // Check common Windows locations (including local user scoop/winget)
+  // Check common per-platform locations (including local user scoop/winget on Windows)
+  const extraDirs =
+    process.platform === "win32"
+      ? [...WINDOWS_FFMPEG_DIRS]
+      : process.platform === "darwin"
+        ? [...MACOS_FFMPEG_DIRS]
+        : [...LINUX_FFMPEG_DIRS];
+
   if (process.platform === "win32") {
-    const extraDirs = [...WINDOWS_FFMPEG_DIRS];
     if (process.env.LOCALAPPDATA) {
       extraDirs.push(
         path.join(process.env.LOCALAPPDATA, "Microsoft", "WinGet", "Links"),
@@ -69,11 +90,12 @@ export async function resolveBinary(toolName, explicitPath) {
     if (process.env.USERPROFILE) {
       extraDirs.push(path.join(process.env.USERPROFILE, "scoop", "shims"));
     }
-    for (const dir of extraDirs) {
-      const candidate = path.join(dir, exeName);
-      if (await isExecutableFile(candidate)) {
-        return candidate;
-      }
+  }
+
+  for (const dir of extraDirs) {
+    const candidate = path.join(dir, exeName);
+    if (await isExecutableFile(candidate)) {
+      return candidate;
     }
   }
 
@@ -245,7 +267,7 @@ export async function probeVideo(ffprobePath, filePath) {
       "-show_streams",
       filePath,
     ],
-    { maxBuffer: 16 * 1024 * 1024, windowsHide: true },
+    { maxBuffer: 16 * 1024 * 1024, windowsHide: IS_WINDOWS },
   );
 
   const info = JSON.parse(stdout);
@@ -368,7 +390,7 @@ export async function streamGrayFrames(ffmpegPath, filePath, options, onFrame) {
   return new Promise((resolve, reject) => {
     const child = spawn(ffmpegPath, args, {
       stdio: ["ignore", "pipe", "pipe"],
-      windowsHide: true,
+      windowsHide: IS_WINDOWS,
     });
 
     const ptsQueue = [];
@@ -500,6 +522,6 @@ export async function extractThumbnail(
       "3",
       outPath,
     ],
-    { windowsHide: true },
+    { windowsHide: IS_WINDOWS },
   );
 }

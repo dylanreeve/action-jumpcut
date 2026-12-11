@@ -1,32 +1,36 @@
-import assert from 'node:assert/strict';
-import fs from 'node:fs/promises';
-import path from 'node:path';
-import test from 'node:test';
-import { fileURLToPath } from 'node:url';
-import { parseResolveXml, sliceResolveXml } from '../src/xmeml.mjs';
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { parseResolveXml, sliceResolveXml } from "../src/xmeml.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const EXAMPLE_XML = path.resolve(__dirname, '../examples/261129_GP1.xml');
+const EXAMPLE_XML = path.resolve(__dirname, "../examples/261129_GP1.xml");
 
-test('parseResolveXml parses real Resolve 25fps/50fps xmeml export accurately', async () => {
-  const xmlText = await fs.readFile(EXAMPLE_XML, 'utf8');
+test("parseResolveXml parses real Resolve 25fps/50fps xmeml export accurately", async () => {
+  const xmlText = await fs.readFile(EXAMPLE_XML, "utf8");
   const parsed = parseResolveXml(xmlText);
 
-  assert.equal(parsed.sequenceName, '261129_GP1 (Resolve)');
+  assert.equal(parsed.sequenceName, "261129_GP1 (Resolve)");
   assert.equal(parsed.sequenceDurationFrames, 123658);
-  assert.deepEqual(parsed.sequenceRate, { timebase: 25, ntsc: false, exactFps: 25 });
+  assert.deepEqual(parsed.sequenceRate, {
+    timebase: 25,
+    ntsc: false,
+    exactFps: 25,
+  });
   assert.equal(parsed.videoTracks.length, 1);
   assert.equal(parsed.audioTracks.length, 1);
   assert.equal(parsed.clipSummaries.length, 13);
   assert.equal(parsed.cutBoundariesSec.length, 12);
   assert.equal(parsed.fileRegistry.size, 13);
-  assert.equal(parsed.clipSummaries[0].name, 'GX018542.MP4');
+  assert.equal(parsed.clipSummaries[0].name, "GX018542.MP4");
   assert.equal(parsed.clipSummaries[0].startFrame, 0);
   assert.equal(parsed.clipSummaries[0].endFrame, 10225);
 });
 
-test('sliceResolveXml preserves 25fps clipitem rate over 50fps file rate, deduplicates files, and links audio', async () => {
-  const xmlText = await fs.readFile(EXAMPLE_XML, 'utf8');
+test("sliceResolveXml preserves 25fps clipitem rate over 50fps file rate, deduplicates files, and links audio", async () => {
+  const xmlText = await fs.readFile(EXAMPLE_XML, "utf8");
   const parsed = parseResolveXml(xmlText);
 
   // Two events inside GX018542 (0..409s), plus one event in GX018543 (409..818s)
@@ -37,7 +41,7 @@ test('sliceResolveXml preserves 25fps clipitem rate over 50fps file rate, dedupl
       { startSec: 100, endSec: 105, peakSec: 102.5, peakScore: 24.1 },
       { startSec: 419, endSec: 425, peakSec: 422, peakScore: 19.7 },
     ],
-    { sequenceName: '261129_GP1 - Highlights', gapSec: 0 }
+    { sequenceName: "261129_GP1 - Highlights", gapSec: 0 },
   );
 
   // (6 + 5 + 6)s * 25fps = 425 frames
@@ -52,13 +56,13 @@ test('sliceResolveXml preserves 25fps clipitem rate over 50fps file rate, dedupl
 
   // Verify 50fps file rate & duration are preserved while clipitem uses 25fps
   assert.match(result.xml, /<duration>20450<\/duration>/);
-  assert.match(result.xml, /<name>Jump 1<\/name>/);
-  assert.match(result.xml, /<name>Jump 2<\/name>/);
-  assert.match(result.xml, /<name>Jump 3<\/name>/);
+  assert.match(result.xml, /<name>Motion 1<\/name>/);
+  assert.match(result.xml, /<name>Motion 2<\/name>/);
+  assert.match(result.xml, /<name>Motion 3<\/name>/);
 
   // Round-trip parse the generated XML
   const reparsed = parseResolveXml(result.xml);
-  assert.equal(reparsed.sequenceName, '261129_GP1 - Highlights');
+  assert.equal(reparsed.sequenceName, "261129_GP1 - Highlights");
   assert.equal(reparsed.sequenceDurationFrames, 425);
   assert.equal(reparsed.videoTracks[0].clipitems.length, 3);
   assert.equal(reparsed.audioTracks[0].clipitems.length, 3);
@@ -77,7 +81,7 @@ test('sliceResolveXml preserves 25fps clipitem rate over 50fps file rate, dedupl
   assert.equal(v1.outFrame, 2625);
 
   // Event 3 starts at 419s in clip 2 (which starts at 409s = frame 10225) -> inFrame = (419-409)*25 = 250
-  assert.equal(v2.name, 'GX018543.MP4');
+  assert.equal(v2.name, "GX018543.MP4");
   assert.equal(v2.start, 275);
   assert.equal(v2.end, 425);
   assert.equal(v2.inFrame, 250);
