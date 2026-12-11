@@ -3,6 +3,10 @@
   "version": "1.0.0",
   "description": "Detect action sections in static GoPro footage (e.g. showjumping jump cameras) and export a DaVinci Resolve XML timeline.",
   "type": "module",
+  "author": {
+    "name": "Dylan Reeve",
+    "email": "dylanreeve@gmail.com"
+  },
   "bin": {
     "jumpcut": "./bin/jumpcut.mjs"
   },

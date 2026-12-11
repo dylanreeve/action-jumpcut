@@ -27,6 +27,58 @@ A lightweight command-line tool that scans a lightweight **proxy video** exporte
 - **Node.js** 20+
 - **FFmpeg & FFprobe** — automatically discovered from `PATH`, `FFMPEG_PATH`, or common Windows locations.
 
+## Command Reference
+
+### Usage
+
+```powershell
+jumpcut <proxy-video> [timeline.xml] [options]
+jumpcut --from-analysis <analysis.json> [options]
+```
+
+### Arguments
+
+| Argument         | Description                                                                 |
+| ---------------- | --------------------------------------------------------------------------- |
+| `<proxy-video>`  | Rendered proxy video from DaVinci Resolve (e.g. 640x360 MP4)                |
+| `[timeline.xml]` | Exported Resolve FCP 7 XML timeline (auto-matches `<proxy>.xml` if omitted) |
+
+### Options
+
+| Flag              | Alias | Description                                                                              | Default                                  |
+| ----------------- | ----- | ---------------------------------------------------------------------------------------- | ---------------------------------------- |
+| `--timeline`      | `-t`  | Path to exported Resolve FCP 7 XML timeline                                              | auto-matched                             |
+| `--output`        | `-o`  | Output XML path                                                                          | `<timeline>_highlights_t<threshold>.xml` |
+| `--name`          | `-n`  | Output sequence name in Resolve                                                          | `"<name> - Highlights (t=<threshold>)"`  |
+| `--pre`           |       | Buffer before each action event (seconds)                                                | `3.0`                                    |
+| `--post`          |       | Buffer after each action event (seconds)                                                 | `2.0`                                    |
+| `--sensitivity`   |       | Preset: `low` \| `medium` \| `high`                                                      | `medium`                                 |
+| `--threshold`     |       | Custom trigger score (overrides sensitivity trigger)                                     | from sensitivity                         |
+| `--min-duration`  |       | Minimum active motion duration to keep (seconds)                                         | `0.4`                                    |
+| `--merge-gap`     |       | Merge motion bursts closer than this gap (seconds)                                       | `3.0`                                    |
+| `--gap`           |       | Empty gap inserted between separate events on timeline (seconds)                         | `0`                                      |
+| `--sample-fps`    |       | Frames per second to analyze in proxy                                                    | `4`                                      |
+| `--keyframes`     |       | Decode proxy keyframes only                                                              | `false`                                  |
+| `--hwaccel`       |       | FFmpeg hardware decode: `none` \| `auto` \| `d3d11va` \| `cuda`                          | `none`                                   |
+| `--roi`           |       | Normalized detection area 0..1 where 0.5 is the center of frame (e.g. `0.1,0.2,0.8,0.8`) | full frame                               |
+| `--no-markers`    |       | Omit peak-motion timeline markers from output XML                                        | `false`                                  |
+| `--reanalyze`     |       | Ignore cached `<proxy>.analysis.json` and re-scan proxy video                            | `false`                                  |
+| `--save-analysis` |       | Override path where motion analysis JSON cache is saved                                  | `<proxy>.analysis.json`                  |
+| `--from-analysis` |       | Re-segment & export XML from a specific analysis JSON file                               | —                                        |
+| `--export-stills` |       | Save JPEG thumbnail from proxy at each event's peak frame                                | —                                        |
+| `--dry-run`       |       | Print detected sections without writing output XML file                                  | `false`                                  |
+| `--ffmpeg`        |       | Path to ffmpeg executable                                                                | auto-detected                            |
+| `--ffprobe`       |       | Path to ffprobe executable                                                               | auto-detected                            |
+| `--help`          | `-h`  | Show help message                                                                        | —                                        |
+
+### Sensitivity Presets
+
+| Preset   | Trigger Score | Sustain Score | Pixel Threshold |
+| -------- | ------------- | ------------- | --------------- |
+| `low`    | 2.0           | 0.9           | 28              |
+| `medium` | 5.5           | 2.5           | 24              |
+| `high`   | 12.0          | 5.4           | 20              |
+
 ## Common Commands
 
 ```powershell
@@ -38,4 +90,22 @@ A lightweight command-line tool that scans a lightweight **proxy video** exporte
 
 # Force a fresh scan of the proxy video
 .\jumpcut.cmd "examples\261129_GP1.mp4" "examples\261129_GP1.xml" --reanalyze
+
+# Use high sensitivity preset with custom output
+.\jumpcut.cmd "examples\261129_GP1.mp4" --sensitivity high -o my_highlights.xml
+
+# Analyze only a region of interest (center 80% of frame)
+.\jumpcut.cmd "examples\261129_GP1.mp4" --roi 0.1,0.1,0.9,0.9
+
+# Export peak thumbnails for review
+.\jumpcut.cmd "examples\261129_GP1.mp4" --export-stills ./stills
+
+# Preview detected events without writing XML
+.\jumpcut.cmd "examples\261129_GP1.mp4" --dry-run
+
+# Re-segment from a cached analysis with different threshold
+.\jumpcut.cmd --from-analysis "examples\261129_GP1.analysis.json" --threshold 15
+
+# Use hardware acceleration (Windows with NVIDIA GPU)
+.\jumpcut.cmd "examples\261129_GP1.mp4" --hwaccel cuda
 ```
