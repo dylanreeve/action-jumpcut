@@ -16,7 +16,7 @@ A lightweight command-line tool that scans a lightweight **proxy video** exporte
    # macOS / Linux
    ./jumpcut.sh "examples/261129_GP1.mp4" "examples/261129_GP1.xml"
    ```
-   _(If the XML has the same filename stem and sits beside the MP4, you can omit the second argument.)_
+   _(If the XML has the same filename stem and sits beside the MP4, you can omit the second argument. Several videos can be processed at once — see "Processing multiple videos" below.)_
 5. Import the generated `<filename>_highlights_t<threshold>.xml` back into DaVinci Resolve (`File -> Import -> Timeline...`). All cuts link directly to the original 4K 50fps clips with realtime 25fps playback, linked stereo audio, and `Jump N` peak-motion markers preserved.
 
 ## Features
@@ -51,51 +51,71 @@ Supported on **Windows**, **macOS**, and **Linux**.
 
 ```powershell
 jumpcut <proxy-video> [timeline.xml] [options]
+jumpcut <proxy-video>... [options]
 jumpcut --from-analysis <analysis.json> [options]
 ```
 
 ### Arguments
 
-| Argument         | Description                                                                 |
-| ---------------- | --------------------------------------------------------------------------- |
-| `<proxy-video>`  | Rendered proxy video from DaVinci Resolve (e.g. 640x360 MP4)                |
-| `[timeline.xml]` | Exported Resolve FCP 7 XML timeline (auto-matches `<proxy>.xml` if omitted) |
+| Argument         | Description                                                                                                                                                                                                                              |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `<proxy-video>`  | Rendered proxy video from DaVinci Resolve (e.g. 640x360 MP4). Standard wildcards (`*`, `?`, `[...]`) are supported, e.g. `*.mp4`. Each matching video is processed independently with its auto-matched `<proxy>.xml` timeline beside it. |
+| `[timeline.xml]` | Exported Resolve FCP 7 XML timeline (auto-matches `<proxy>.xml` if omitted). Single-file use only.                                                                                                                                       |
 
 ### Options
 
-| Flag              | Alias | Description                                                                              | Default                                  |
-| ----------------- | ----- | ---------------------------------------------------------------------------------------- | ---------------------------------------- |
-| `--timeline`      | `-t`  | Path to exported Resolve FCP 7 XML timeline                                              | auto-matched                             |
-| `--output`        | `-o`  | Output XML path                                                                          | `<timeline>_highlights_t<threshold>.xml` |
-| `--name`          | `-n`  | Output sequence name in Resolve                                                          | `"<name> - Highlights (t=<threshold>)"`  |
-| `--pre`           |       | Buffer before each action event (seconds)                                                | `3.0`                                    |
-| `--post`          |       | Buffer after each action event (seconds)                                                 | `2.0`                                    |
-| `--sensitivity`   |       | Preset: `low` \| `medium` \| `high`                                                      | `medium`                                 |
-| `--threshold`     |       | Custom trigger score (overrides sensitivity trigger)                                     | from sensitivity                         |
-| `--min-duration`  |       | Minimum active motion duration to keep (seconds)                                         | `0.4`                                    |
-| `--merge-gap`     |       | Merge motion bursts closer than this gap (seconds)                                       | `3.0`                                    |
-| `--gap`           |       | Empty gap inserted between separate events on timeline (seconds)                         | `0`                                      |
-| `--sample-fps`    |       | Frames per second to analyze in proxy                                                    | `4`                                      |
-| `--keyframes`     |       | Decode proxy keyframes only                                                              | `false`                                  |
-| `--hwaccel` | | FFmpeg hardware decode: `none` \| `auto` \| platform name (Windows: `d3d11va`, `cuda`; macOS: `videotoolbox`; Linux: `vaapi`) | `none` |
-| `--roi`           |       | Normalized detection area 0..1 where 0.5 is the center of frame (e.g. `0.1,0.2,0.8,0.8`) | full frame                               |
-| `--no-markers`    |       | Omit peak-motion timeline markers from output XML                                        | `false`                                  |
-| `--reanalyze`     |       | Ignore cached `<proxy>.analysis.json` and re-scan proxy video                            | `false`                                  |
-| `--save-analysis` |       | Override path where motion analysis JSON cache is saved                                  | `<proxy>.analysis.json`                  |
-| `--from-analysis` |       | Re-segment & export XML from a specific analysis JSON file                               | —                                        |
-| `--export-stills` |       | Save JPEG thumbnail from proxy at each event's peak frame                                | —                                        |
-| `--dry-run`       |       | Print detected sections without writing output XML file                                  | `false`                                  |
-| `--ffmpeg`        |       | Path to ffmpeg executable                                                                | auto-detected                            |
-| `--ffprobe`       |       | Path to ffprobe executable                                                               | auto-detected                            |
-| `--help`          | `-h`  | Show help message                                                                        | —                                        |
+| Flag              | Alias | Description                                                                                                                   | Default                                  |
+| ----------------- | ----- | ----------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
+| `--timeline`      | `-t`  | Path to exported Resolve FCP 7 XML timeline                                                                                   | auto-matched                             |
+| `--output`        | `-o`  | Output XML path                                                                                                               | `<timeline>_highlights_t<threshold>.xml` |
+| `--name`          | `-n`  | Output sequence name in Resolve                                                                                               | `"<name> - Highlights (t=<threshold>)"`  |
+| `--pre`           |       | Buffer before each action event (seconds)                                                                                     | `3.0`                                    |
+| `--post`          |       | Buffer after each action event (seconds)                                                                                      | `2.0`                                    |
+| `--sensitivity`   | `-s`  | Preset: `low` \| `medium` \| `high`                                                                                           | `medium`                                 |
+| `--threshold`     |       | Custom trigger score (overrides sensitivity trigger)                                                                          | from sensitivity                         |
+| `--min-duration`  |       | Minimum active motion duration to keep (seconds)                                                                              | `0.4`                                    |
+| `--merge-gap`     |       | Merge motion bursts closer than this gap (seconds)                                                                            | `3.0`                                    |
+| `--gap`           |       | Empty gap inserted between separate events on timeline (seconds)                                                              | `0`                                      |
+| `--sample-fps`    |       | Frames per second to analyze in proxy                                                                                         | `4`                                      |
+| `--keyframes`     |       | Decode proxy keyframes only                                                                                                   | `false`                                  |
+| `--hwaccel`       |       | FFmpeg hardware decode: `none` \| `auto` \| platform name (Windows: `d3d11va`, `cuda`; macOS: `videotoolbox`; Linux: `vaapi`) | `none`                                   |
+| `--roi`           |       | Normalized detection area 0..1 where 0.5 is the center of frame (e.g. `0.1,0.2,0.8,0.8`)                                      | full frame                               |
+| `--no-markers`    |       | Omit peak-motion timeline markers from output XML                                                                             | `false`                                  |
+| `--reanalyze`     |       | Ignore cached `<proxy>.analysis.json` and re-scan proxy video                                                                 | `false`                                  |
+| `--save-analysis` |       | Override path where motion analysis JSON cache is saved                                                                       | `<proxy>.analysis.json`                  |
+| `--from-analysis` |       | Re-segment & export XML from a specific analysis JSON file                                                                    | —                                        |
+| `--export-stills` |       | Save JPEG thumbnail from proxy at each event's peak frame                                                                     | —                                        |
+| `--dry-run`       |       | Print detected sections without writing output XML file                                                                       | `false`                                  |
+| `--verbose`       | `-v`  | Print each detected event as it is found (default: summary only)                                                              | `off`                                    |
+| `--ffmpeg`        |       | Path to ffmpeg executable                                                                                                     | auto-detected                            |
+| `--ffprobe`       |       | Path to ffprobe executable                                                                                                    | auto-detected                            |
+| `--help`          | `-h`  | Show help message                                                                                                             | —                                        |
+
+### Processing multiple videos
+
+Several proxy videos can be processed in one run, including with standard wildcards. Each video is handled independently with its own auto-matched `<proxy>.xml` timeline, its own analysis cache, and its own output `<timeline>_highlights_t<threshold>.xml`:
+
+```powershell
+# Process every MP4 in the folder, each with its own 261129_GP1-style XML beside it
+jumpcut *.mp4
+# macOS/Linux: ./jumpcut.sh *.mp4
+
+# List every detected event per file (summary-only by default)
+jumpcut *.mp4 --verbose
+
+# Re-tune the threshold across all matching videos without writing XML
+jumpcut *.mp4 --threshold 20 --dry-run
+```
+
+`--timeline`, `--output`, `--save-analysis`, and `--from-analysis` apply to a single file only; omit them (or use `--verbose`) when processing several videos at once. With several videos, `--export-stills` prefixes each thumbnail with the video stem so names do not collide.
 
 ### Sensitivity Presets
 
 | Preset   | Trigger Score | Sustain Score | Pixel Threshold |
 | -------- | ------------- | ------------- | --------------- |
-| `low`    | 2.0           | 0.9           | 28              |
-| `medium` | 5.5           | 2.5           | 24              |
-| `high`   | 12.0          | 5.4           | 20              |
+| `low`    | 10.0          | 4.5           | 18              |
+| `medium` | 5.5           | 2.5           | 18              |
+| `high`   | 3             | 1.4           | 18              |
 
 ## Common Commands
 
@@ -124,9 +144,17 @@ Examples below use the Windows wrapper (`jumpcut.cmd`). On macOS/Linux, use `./j
 # Preview detected events without writing XML
 .\jumpcut.cmd "examples\261129_GP1.mp4" --dry-run
 
+# Process every proxy video in a folder at once (each with its auto-matched .xml)
+jumpcut *.mp4 --verbose
+# macOS/Linux: ./jumpcut.sh *.mp4 --verbose
+
 # Re-segment from a cached analysis with different threshold
 .\jumpcut.cmd --from-analysis "examples\261129_GP1.analysis.json" --threshold 15
 
 # Use hardware acceleration (Windows with NVIDIA GPU: --hwaccel cuda; macOS: --hwaccel auto; Linux: --hwaccel vaapi)
 .\jumpcut.cmd "examples\261129_GP1.mp4" --hwaccel cuda
 ```
+
+## AI Development
+
+This tool has been developed with the manual use of AI development tools. Code has been manually reviewed and tested, but is still largely AI-generated.

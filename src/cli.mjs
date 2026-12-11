@@ -1,20 +1,21 @@
-import fs from 'node:fs/promises';
-import path from 'node:path';
+import fs from "node:fs/promises";
+import path from "node:path";
 import {
   LiveEventCounter,
   MotionAnalyzer,
   SENSITIVITY_PRESETS,
   parseRoi,
   segmentMotion,
-} from './detector.mjs';
+} from "./detector.mjs";
 import {
+  IS_WINDOWS,
   extractThumbnail,
   formatTimecode,
   probeVideo,
   resolveFfmpegTools,
   streamGrayFrames,
-} from './ffmpeg.mjs';
-import { parseResolveXml, sliceResolveXml } from './xmeml.mjs';
+} from "./ffmpeg.mjs";
+import { parseResolveXml, sliceResolveXml } from "./xmeml.mjs";
 
 export function formatDuration(seconds) {
   const s = Math.max(0, seconds);
@@ -22,10 +23,10 @@ export function formatDuration(seconds) {
   const m = Math.floor((s % 3600) / 60);
   const sec = s % 60;
   if (h > 0) {
-    return `${h}h${String(m).padStart(2, '0')}m${sec.toFixed(1).padStart(4, '0')}s`;
+    return `${h}h${String(m).padStart(2, "0")}m${sec.toFixed(1).padStart(4, "0")}s`;
   }
   if (m > 0) {
-    return `${m}m${sec.toFixed(1).padStart(4, '0')}s`;
+    return `${m}m${sec.toFixed(1).padStart(4, "0")}s`;
   }
   return `${sec.toFixed(1)}s`;
 }
@@ -39,19 +40,20 @@ export function getHelpText() {
 
 Usage:
   jumpcut <proxy-video> [timeline.xml] [options]
+  jumpcut <proxy-video>... [options]        (wildcards supported, e.g. *.mp4; each video is processed with its own auto-matched <proxy>.xml timeline)
   jumpcut --from-analysis <analysis.json> [options]
 
 Arguments:
-  <proxy-video>               Rendered proxy video from DaVinci Resolve (e.g. 640x360 MP4)
-  [timeline.xml]              Exported Resolve FCP 7 XML timeline (auto-matches <proxy>.xml if omitted)
+  <proxy-video>               Rendered proxy video from DaVinci Resolve (e.g. 640x360 MP4). Standard wildcards (*, ?, [...]) are supported; each matching video is processed independently with the XML timeline beside it (<proxy>.xml).
+  [timeline.xml]              Exported Resolve FCP 7 XML timeline (auto-matches <proxy>.xml if omitted). Single-file use only.
 
 Options:
   -t, --timeline <file>       Path to exported Resolve FCP 7 XML timeline
-  -o, --output <file>         Output XML path (default: <timeline>_highlights_t<threshold>.xml)
+  -o, --output <file>         Output XML path (default: <timeline>_highlights_t<threshold>.xml). Single-file use only.
   -n, --name <name>           Output sequence name in Resolve (default: "<name> - Highlights (t=<threshold>)")
   --pre <seconds>             Buffer before each action event (default: 3.0)
   --post <seconds>            Buffer after each action event (default: 2.0)
-  --sensitivity <level>       Preset: low | medium | high (default: medium)
+  -s, --sensitivity <level>       Preset: low | medium | high (default: medium)
   --threshold <number>        Custom trigger score (overrides sensitivity trigger)
   --min-duration <seconds>    Minimum active motion duration to keep (default: 0.4)
   --merge-gap <seconds>       Merge motion bursts closer than this gap (default: 3.0)
@@ -62,13 +64,21 @@ Options:
   --roi <x,y,w,h>             Normalized detection area 0..1 (e.g. 0.1,0.2,0.8,0.8)
   --no-markers                Omit peak-motion timeline markers from the output XML
   --reanalyze                 Ignore cached <proxy>.analysis.json and re-scan the proxy video
-  --save-analysis <file>      Override path where the motion analysis JSON cache is saved
-  --from-analysis <file>      Re-segment & export XML from a specific analysis JSON file
+  --save-analysis <file>      Override path where the motion analysis JSON cache is saved. Single-file use only.
+  --from-analysis <file>      Re-segment & export XML from a specific analysis JSON file. Single-file use only.
   --export-stills <dir>       Save a JPEG thumbnail from the proxy at each event's peak frame
   --dry-run                   Print detected sections without writing the output XML file
+  --verbose                   Print each detected event as it is found (default: summary only)
+  -v                          Alias for --verbose
   --ffmpeg <path>             Path to ffmpeg executable
   --ffprobe <path>            Path to ffprobe executable
   -h, --help                  Show this help message
+
+Multiple files:
+  When several proxy videos are given (including wildcards), each is processed
+  independently: its own analysis cache (<proxy>.analysis.json), its own
+  auto-matched <proxy>.xml timeline, and its own output
+  <timeline>_highlights_t<threshold>.xml. With several videos, --export-stills thumbnails are prefixed with the video stem so names do not collide.
 `;
 }
 
@@ -85,14 +95,14 @@ export function parseArgs(argv) {
     name: null,
     pre: 3.0,
     post: 2.0,
-    sensitivity: 'medium',
+    sensitivity: "medium",
     threshold: null,
     minDuration: 0.4,
     mergeGap: 3.0,
     gap: 0,
     sampleFps: 4,
     keyframesOnly: false,
-    hwaccel: 'none',
+    hwaccel: "none",
     roi: null,
     includeMarkers: true,
     reanalyze: false,
@@ -103,6 +113,7 @@ export function parseArgs(argv) {
     ffmpegPath: null,
     ffprobePath: null,
     help: false,
+    verbose: false,
   };
 
   function requireValue(i, flag) {
@@ -115,7 +126,9 @@ export function parseArgs(argv) {
   function parseNumber(val, flag, min = 0) {
     const n = Number.parseFloat(val);
     if (!Number.isFinite(n) || n < min) {
-      throw new Error(`Invalid value for ${flag}: "${val}" (expected number >= ${min})`);
+      throw new Error(
+        `Invalid value for ${flag}: "${val}" (expected number >= ${min})`,
+      );
     }
     return n;
   }
@@ -123,75 +136,79 @@ export function parseArgs(argv) {
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
 
-    if (arg === '-h' || arg === '--help') {
+    if (arg === "-h" || arg === "--help") {
       opts.help = true;
-    } else if (arg === '--keyframes') {
+    } else if (arg === "--keyframes") {
       opts.keyframesOnly = true;
-    } else if (arg === '--no-markers') {
+    } else if (arg === "--no-markers") {
       opts.includeMarkers = false;
-    } else if (arg === '--reanalyze') {
+    } else if (arg === "--reanalyze") {
       opts.reanalyze = true;
-    } else if (arg === '--dry-run') {
+    } else if (arg === "--dry-run") {
       opts.dryRun = true;
-    } else if (arg === '-t' || arg === '--timeline') {
+    } else if (arg === "--verbose" || arg === "-v") {
+      opts.verbose = true;
+    } else if (arg === "-t" || arg === "--timeline") {
       opts.timeline = requireValue(i, arg);
       i += 1;
-    } else if (arg === '-o' || arg === '--output') {
+    } else if (arg === "-o" || arg === "--output") {
       opts.output = requireValue(i, arg);
       i += 1;
-    } else if (arg === '-n' || arg === '--name') {
+    } else if (arg === "-n" || arg === "--name") {
       opts.name = requireValue(i, arg);
       i += 1;
-    } else if (arg === '--pre') {
+    } else if (arg === "--pre") {
       opts.pre = parseNumber(requireValue(i, arg), arg, 0);
       i += 1;
-    } else if (arg === '--post') {
+    } else if (arg === "--post") {
       opts.post = parseNumber(requireValue(i, arg), arg, 0);
       i += 1;
-    } else if (arg === '--sensitivity') {
+    } else if (arg === "-s" || arg === "--sensitivity") {
       const val = requireValue(i, arg).toLowerCase();
       if (!SENSITIVITY_PRESETS[val]) {
-        throw new Error(`Invalid --sensitivity "${val}". Choose low, medium, or high.`);
+        throw new Error(
+          `Invalid --sensitivity "${val}". Choose low, medium, or high.`,
+        );
       }
       opts.sensitivity = val;
       i += 1;
-    } else if (arg === '--threshold') {
+    } else if (arg === "--threshold") {
       opts.threshold = parseNumber(requireValue(i, arg), arg, 0.1);
       i += 1;
-    } else if (arg === '--min-duration') {
+    } else if (arg === "--min-duration") {
       opts.minDuration = parseNumber(requireValue(i, arg), arg, 0);
       i += 1;
-    } else if (arg === '--merge-gap') {
+    } else if (arg === "--merge-gap") {
       opts.mergeGap = parseNumber(requireValue(i, arg), arg, 0);
       i += 1;
-    } else if (arg === '--gap') {
+    } else if (arg === "--gap") {
       opts.gap = parseNumber(requireValue(i, arg), arg, 0);
       i += 1;
-    } else if (arg === '--sample-fps') {
+    } else if (arg === "--sample-fps") {
       opts.sampleFps = parseNumber(requireValue(i, arg), arg, 0.2);
       i += 1;
-    } else if (arg === '--hwaccel') {
+    } else if (arg === "--hwaccel") {
       opts.hwaccel = requireValue(i, arg);
       i += 1;
-    } else if (arg === '--roi') {
+    } else if (arg === "--roi") {
       opts.roi = parseRoi(requireValue(i, arg));
       i += 1;
-    } else if (arg === '--save-analysis') {
+    } else if (arg === "--save-analysis") {
       opts.saveAnalysis = requireValue(i, arg);
       i += 1;
-    } else if (arg === '--from-analysis') {
+    } else if (arg === "--from-analysis") {
       opts.fromAnalysis = requireValue(i, arg);
       i += 1;
-    } else if (arg === '--export-stills') {
+    } else if (arg === "--export-stills") {
       opts.exportStills = requireValue(i, arg);
       i += 1;
-    } else if (arg === '--ffmpeg') {
+    } else if (arg === "--ffmpeg") {
       opts.ffmpegPath = requireValue(i, arg);
       i += 1;
-    } else if (arg === '--ffprobe') {
+    } else if (arg === "--ffprobe") {
       opts.ffprobePath = requireValue(i, arg);
       i += 1;
-    } else if (arg.startsWith('-')) {
+    } else if (arg.startsWith("-")) {
       throw new Error(`Unknown option: ${arg}`);
     } else {
       opts.inputs.push(arg);
@@ -231,7 +248,12 @@ function areConsecutiveChapters(prevClip, nextClip) {
   if (Math.abs(nextClip.startFrame - prevClip.endFrame) > 1) return false;
   const a = parseGoProStem(prevClip.name);
   const b = parseGoProStem(nextClip.name);
-  return a.isGoPro && b.isGoPro && a.clipId === b.clipId && b.chapter === a.chapter + 1;
+  return (
+    a.isGoPro &&
+    b.isGoPro &&
+    a.clipId === b.clipId &&
+    b.chapter === a.chapter + 1
+  );
 }
 
 function buildContinuousSpans(clipSummaries, totalDurationSec) {
@@ -253,7 +275,11 @@ function buildContinuousSpans(clipSummaries, totalDurationSec) {
       current.lastClip = clip;
     } else {
       spans.push({ startSec: current.startSec, endSec: current.endSec });
-      current = { startSec: clip.startSec, endSec: clip.endSec, lastClip: clip };
+      current = {
+        startSec: clip.startSec,
+        endSec: clip.endSec,
+        lastClip: clip,
+      };
     }
   }
   spans.push({ startSec: current.startSec, endSec: current.endSec });
@@ -262,7 +288,7 @@ function buildContinuousSpans(clipSummaries, totalDurationSec) {
 
 async function resolveProxyAndTimelinePaths(opts) {
   if (opts.inputs.length === 0) {
-    throw new Error('Missing <proxy-video> argument.');
+    throw new Error("Missing <proxy-video> argument.");
   }
 
   let proxyPath = null;
@@ -271,7 +297,7 @@ async function resolveProxyAndTimelinePaths(opts) {
   for (const inp of opts.inputs) {
     const resolved = path.resolve(inp);
     const ext = path.extname(resolved).toLowerCase();
-    if (ext === '.xml' && !timelinePath) {
+    if (ext === ".xml" && !timelinePath) {
       timelinePath = resolved;
     } else if (!proxyPath) {
       proxyPath = resolved;
@@ -283,7 +309,7 @@ async function resolveProxyAndTimelinePaths(opts) {
   }
 
   if (!proxyPath) {
-    throw new Error('Missing <proxy-video> file path.');
+    throw new Error("Missing <proxy-video> file path.");
   }
 
   if (!timelinePath) {
@@ -302,7 +328,7 @@ async function resolveProxyAndTimelinePaths(opts) {
 
   if (!timelinePath) {
     throw new Error(
-      `Could not find matching XML timeline for "${path.basename(proxyPath)}". Pass it explicitly: jumpcut <proxy.mp4> <timeline.xml>`
+      `Could not find matching XML timeline for "${path.basename(proxyPath)}". Pass it explicitly: jumpcut <proxy.mp4> <timeline.xml>`,
     );
   }
 
@@ -339,7 +365,7 @@ function sameRoi(a, b) {
 async function tryLoadValidCache(cachePath, proxyStat, opts) {
   let raw;
   try {
-    raw = await fs.readFile(cachePath, 'utf8');
+    raw = await fs.readFile(cachePath, "utf8");
   } catch {
     return { hit: false, reason: null };
   }
@@ -348,39 +374,42 @@ async function tryLoadValidCache(cachePath, proxyStat, opts) {
   try {
     cached = JSON.parse(raw);
   } catch {
-    return { hit: false, reason: 'invalid JSON' };
+    return { hit: false, reason: "invalid JSON" };
   }
 
   if (!Array.isArray(cached.samples)) {
-    return { hit: false, reason: 'missing samples' };
+    return { hit: false, reason: "missing samples" };
   }
 
   if (
-    typeof cached.proxySize === 'number' &&
+    typeof cached.proxySize === "number" &&
     cached.proxySize !== proxyStat.size
   ) {
-    return { hit: false, reason: 'proxy file size changed' };
+    return { hit: false, reason: "proxy file size changed" };
   }
   if (
-    typeof cached.proxyMtimeMs === 'number' &&
+    typeof cached.proxyMtimeMs === "number" &&
     Math.abs(cached.proxyMtimeMs - proxyStat.mtimeMs) > 50
   ) {
-    return { hit: false, reason: 'proxy modification time changed' };
+    return { hit: false, reason: "proxy modification time changed" };
   }
   if (
-    typeof cached.sampleFps === 'number' &&
+    typeof cached.sampleFps === "number" &&
     cached.sampleFps !== opts.sampleFps
   ) {
-    return { hit: false, reason: `sample-fps changed (${cached.sampleFps} -> ${opts.sampleFps})` };
+    return {
+      hit: false,
+      reason: `sample-fps changed (${cached.sampleFps} -> ${opts.sampleFps})`,
+    };
   }
   if (
-    typeof cached.keyframesOnly === 'boolean' &&
+    typeof cached.keyframesOnly === "boolean" &&
     cached.keyframesOnly !== opts.keyframesOnly
   ) {
-    return { hit: false, reason: 'keyframes mode changed' };
+    return { hit: false, reason: "keyframes mode changed" };
   }
   if (cached.roi !== undefined && !sameRoi(cached.roi, opts.roi)) {
-    return { hit: false, reason: 'ROI changed' };
+    return { hit: false, reason: "ROI changed" };
   }
 
   return { hit: true, cached };
@@ -389,7 +418,7 @@ async function tryLoadValidCache(cachePath, proxyStat, opts) {
 function renderProgressBar(fraction, width = 20) {
   const clamped = Math.max(0, Math.min(1, fraction));
   const filled = Math.round(clamped * width);
-  return `[${'#'.repeat(filled)}${'-'.repeat(width - filled)}]`;
+  return `[${"#".repeat(filled)}${"-".repeat(width - filled)}]`;
 }
 
 /**
@@ -399,56 +428,305 @@ function renderProgressBar(fraction, width = 20) {
  * @param {{ stdout?: NodeJS.WritableStream, stderr?: NodeJS.WritableStream }} [io]
  * @returns {Promise<number>}
  */
-export async function runCli(argv, io = {}) {
+const GLOB_MAGIC = /[*?[]/;
+
+/**
+ * Escape a string for literal insertion into a regular expression.
+ *
+ * @param {string} s
+ * @returns {string}
+ */
+function escapeRegExp(s) {
+  return s.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Convert a single path-segment glob pattern (*, ?, [...]) to a RegExp.
+ * `**` is handled by the caller and is not a valid segment here.
+ *
+ * @param {string} seg
+ * @returns {RegExp}
+ */
+function segmentPatternToRegex(seg) {
+  let re = "";
+  let i = 0;
+  while (i < seg.length) {
+    const c = seg[i];
+    if (c === "*") {
+      re += "[^/\\\\]*";
+      i += 1;
+    } else if (c === "?") {
+      re += "[^/\\\\]";
+      i += 1;
+    } else if (c === "[") {
+      const close = seg.indexOf("]", i + 1);
+      if (close === -1) {
+        re += "\\[";
+        i += 1;
+      } else {
+        re += seg.slice(i, close + 1);
+        i = close + 1;
+      }
+    } else {
+      re += escapeRegExp(c);
+      i += 1;
+    }
+  }
+  return new RegExp(`^${re}$`);
+}
+
+/**
+ * Expand standard filesystem wildcards (*, ?, [...], **) in a single path pattern.
+ *
+ * Literal paths without wildcards pass through unchanged (the caller reports a
+ * clear error if the file is missing). A wildcard pattern that matches nothing
+ * throws. Results are absolute, de-duplicated, and sorted.
+ *
+ * @param {string} pattern
+ * @returns {Promise<string[]>}
+ */
+export async function expandGlobs(pattern) {
+  const resolved = path.resolve(pattern);
+  const segs = resolved.split(/[/\\]/).filter((s) => s.length > 0);
+
+  const magicIdx = segs.findIndex((s) => GLOB_MAGIC.test(s));
+  if (magicIdx === -1) {
+    return [resolved];
+  }
+
+  const restSegs = segs.slice(magicIdx);
+  const matches = [];
+
+  async function collectAllFiles(dir, out) {
+    let entries;
+    try {
+      entries = await fs.readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        await collectAllFiles(full, out);
+      } else if (entry.isFile()) {
+        out.push(full);
+      }
+    }
+  }
+
+  async function matchDir(dir, segs, i) {
+    if (i === segs.length) return;
+    const head = segs[i];
+    const rest = segs.slice(i + 1);
+    let entries;
+    try {
+      entries = await fs.readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+
+    if (head === "**") {
+      if (rest.length === 0) {
+        await collectAllFiles(dir, matches);
+        return;
+      }
+      for (const entry of entries) {
+        if (
+          rest.length === 1 &&
+          entry.isFile() &&
+          segmentPatternToRegex(rest[0]).test(entry.name)
+        ) {
+          matches.push(path.join(dir, entry.name));
+        }
+      }
+      for (const entry of entries) {
+        if (entry.isDirectory()) {
+          await matchDir(path.join(dir, entry.name), segs, i);
+        }
+      }
+      return;
+    }
+
+    const re = segmentPatternToRegex(head);
+    for (const entry of entries) {
+      if (!re.test(entry.name)) continue;
+      const full = path.join(dir, entry.name);
+      if (rest.length === 0) {
+        if (entry.isFile()) matches.push(full);
+      } else if (entry.isDirectory()) {
+        await matchDir(full, rest, 0);
+      }
+    }
+  }
+
+  const rootDir =
+    magicIdx === 0
+      ? path.parse(resolved).root || "."
+      : path.join(...segs.slice(0, magicIdx));
+  await matchDir(rootDir, restSegs, 0);
+
+  const unique = [...new Set(matches)].sort();
+  if (unique.length === 0) {
+    throw new Error(`No files matched wildcard: ${pattern}`);
+  }
+  return unique;
+}
+
+/**
+ * Resolve positional inputs into independent (proxy, timeline) pairs.
+ *
+ * Wildcards are expanded. Every proxy is paired with its own timeline: an
+ * explicit --timeline / positional .xml (single-file use only), or the
+ * auto-matched <proxy>.xml beside the video. Returns one pair per proxy.
+ *
+ * @param {object} opts
+ * @returns {Promise<Array<{ proxyPath: string | null, timelinePath: string | null, fromAnalysis: boolean, analysisPath?: string }>>}
+ */
+async function buildFilePairs(opts) {
+  let proxies = [];
+  let timelines = [];
+  for (const inp of opts.inputs) {
+    const resolved = path.resolve(inp);
+    const ext = path.extname(resolved).toLowerCase();
+    if (ext === ".xml") {
+      timelines.push(resolved);
+    } else {
+      proxies.push(resolved);
+    }
+  }
+
+  proxies = (await Promise.all(proxies.map(expandGlobs))).flat();
+  timelines = (await Promise.all(timelines.map(expandGlobs))).flat();
+
+  if (timelines.length > 1) {
+    throw new Error("Multiple timeline XML files given; specify only one.");
+  }
+
+  if (opts.fromAnalysis) {
+    if (proxies.length > 0 || timelines.length > 0) {
+      throw new Error("--from-analysis cannot be combined with input files.");
+    }
+    return [
+      {
+        proxyPath: null,
+        timelinePath: null,
+        fromAnalysis: true,
+        analysisPath: path.resolve(opts.fromAnalysis),
+      },
+    ];
+  }
+
+  if (proxies.length === 0) {
+    throw new Error("Missing <proxy-video> file path.");
+  }
+
+  if (opts.saveAnalysis && proxies.length > 1) {
+    throw new Error(
+      "--save-analysis can only be used with a single proxy video.",
+    );
+  }
+  if (opts.output && proxies.length > 1) {
+    throw new Error("--output can only be used with a single proxy video.");
+  }
+
+  let explicitTimeline = null;
+  if (opts.timeline) {
+    if (timelines.length > 0) {
+      throw new Error(
+        "Specify the timeline only once (--timeline or a positional .xml), not both.",
+      );
+    }
+    if (proxies.length > 1) {
+      throw new Error("--timeline can only be used with a single proxy video.");
+    }
+    explicitTimeline = path.resolve(opts.timeline);
+  }
+  if (timelines.length > 0) {
+    if (proxies.length > 1) {
+      throw new Error(
+        "A positional timeline XML can only be used with a single proxy video.",
+      );
+    }
+    explicitTimeline = timelines[0];
+  }
+
+  const pairs = [];
+  for (const proxy of proxies) {
+    let timelinePath = explicitTimeline;
+    if (!timelinePath) {
+      const dir = path.dirname(proxy);
+      const stem = path.basename(proxy, path.extname(proxy));
+      const autoXml = path.join(dir, `${stem}.xml`);
+      try {
+        const st = await fs.stat(autoXml);
+        if (st.isFile()) {
+          timelinePath = autoXml;
+        }
+      } catch {
+        // Auto-match not found
+      }
+    }
+    if (!timelinePath) {
+      throw new Error(
+        `Could not find matching XML timeline for "${path.basename(proxy)}". Pass it explicitly: jumpcut <proxy.mp4> <timeline.xml>`,
+      );
+    }
+    pairs.push({ proxyPath: proxy, timelinePath, fromAnalysis: false });
+  }
+  return pairs;
+}
+
+/**
+ * Run the full detection + export pipeline for one proxy video + timeline pair.
+ *
+ * @param {object} opts
+ * @param {{ proxyPath: string | null, timelinePath: string | null, fromAnalysis: boolean, analysisPath?: string }} pair
+ * @param {{ stdout?: NodeJS.WritableStream, stderr?: NodeJS.WritableStream }} io
+ * @param {boolean} multi - true when several videos are being processed in one run
+ * @returns {Promise<number>}
+ */
+async function processOne(opts, pair, io, multi) {
   const out = io.stdout || process.stdout;
   const err = io.stderr || process.stderr;
-
-  const opts = parseArgs(argv);
-  if (opts.help || (opts.inputs.length === 0 && !opts.fromAnalysis)) {
-    out.write(getHelpText());
-    return opts.help ? 0 : 1;
-  }
+  let { proxyPath, timelinePath } = pair;
+  const { fromAnalysis, analysisPath } = pair;
 
   const preset = SENSITIVITY_PRESETS[opts.sensitivity];
   const triggerScore = opts.threshold ?? preset.triggerScore;
-  const sustainScore = opts.threshold !== null ? triggerScore * 0.45 : preset.sustainScore;
+  const sustainScore =
+    opts.threshold !== null ? triggerScore * 0.45 : preset.sustainScore;
   const thresholdTag = formatThresholdTag(triggerScore);
 
-  let proxyPath = null;
-  let timelinePath = null;
   let parsedTimeline = null;
   let proxyDurationSec = 0;
   let samples = [];
   let ffmpegPath = null;
 
-  if (opts.fromAnalysis) {
-    const raw = await fs.readFile(path.resolve(opts.fromAnalysis), 'utf8');
+  if (fromAnalysis) {
+    const raw = await fs.readFile(analysisPath, "utf8");
     const cached = JSON.parse(raw);
     if (!Array.isArray(cached.samples) || !cached.timelinePath) {
-      throw new Error(`Invalid analysis JSON file: ${opts.fromAnalysis}`);
+      throw new Error(`Invalid analysis JSON file: ${analysisPath}`);
     }
-    proxyPath = cached.proxyPath || null;
-    timelinePath = opts.timeline ? path.resolve(opts.timeline) : cached.timelinePath;
-    const timelineXmlText = await fs.readFile(timelinePath, 'utf8');
+    timelinePath = cached.timelinePath;
+    const timelineXmlText = await fs.readFile(timelinePath, "utf8");
     parsedTimeline = parseResolveXml(timelineXmlText);
     proxyDurationSec =
       cached.proxyDurationSec ||
-      parsedTimeline.sequenceDurationFrames / parsedTimeline.sequenceRate.exactFps;
+      parsedTimeline.sequenceDurationFrames /
+        parsedTimeline.sequenceRate.exactFps;
     samples = cached.samples;
     out.write(
-      `Loaded ${samples.length} motion sample(s) from ${opts.fromAnalysis} (timeline: ${path.basename(timelinePath)})\n`
+      `Loaded ${samples.length} motion sample(s) from ${analysisPath} (timeline: ${path.basename(timelinePath)})\n`,
     );
   } else {
-    const resolved = await resolveProxyAndTimelinePaths(opts);
-    proxyPath = resolved.proxyPath;
-    timelinePath = resolved.timelinePath;
-
     const proxyStat = await fs.stat(proxyPath);
-    const timelineXmlText = await fs.readFile(timelinePath, 'utf8');
+    const timelineXmlText = await fs.readFile(timelinePath, "utf8");
     parsedTimeline = parseResolveXml(timelineXmlText);
 
     const timelineDurationSec =
-      parsedTimeline.sequenceDurationFrames / parsedTimeline.sequenceRate.exactFps;
+      parsedTimeline.sequenceDurationFrames /
+      parsedTimeline.sequenceRate.exactFps;
 
     const cachePath = opts.saveAnalysis
       ? path.resolve(opts.saveAnalysis)
@@ -460,15 +738,18 @@ export async function runCli(argv, io = {}) {
       if (cacheCheck.hit) {
         reusedCache = true;
         samples = cacheCheck.cached.samples;
-        proxyDurationSec = cacheCheck.cached.proxyDurationSec || timelineDurationSec;
+        proxyDurationSec =
+          cacheCheck.cached.proxyDurationSec || timelineDurationSec;
         out.write(
-          `Timeline: "${parsedTimeline.sequenceName}" (${parsedTimeline.clipSummaries.length} clip(s), ${formatDuration(timelineDurationSec)} @ ${parsedTimeline.sequenceRate.exactFps}fps)\n`
+          `Timeline: "${parsedTimeline.sequenceName}" (${parsedTimeline.clipSummaries.length} clip(s), ${formatDuration(timelineDurationSec)} @ ${parsedTimeline.sequenceRate.exactFps}fps)\n`,
         );
         out.write(
-          `Using cached analysis: ${cachePath} (${samples.length} samples; pass --reanalyze to re-scan)\n`
+          `Using cached analysis: ${cachePath} (${samples.length} samples; pass --reanalyze to re-scan)\n`,
         );
       } else if (cacheCheck.reason) {
-        out.write(`Existing cache ignored (${cacheCheck.reason}); re-analyzing proxy.\n`);
+        out.write(
+          `Existing cache ignored (${cacheCheck.reason}); re-analyzing proxy.\n`,
+        );
       }
     }
 
@@ -483,22 +764,22 @@ export async function runCli(argv, io = {}) {
       proxyDurationSec = proxyProbe.durationSec;
 
       out.write(
-        `Timeline: "${parsedTimeline.sequenceName}" (${parsedTimeline.clipSummaries.length} clip(s), ${formatDuration(timelineDurationSec)} @ ${parsedTimeline.sequenceRate.exactFps}fps)\n`
+        `Timeline: "${parsedTimeline.sequenceName}" (${parsedTimeline.clipSummaries.length} clip(s), ${formatDuration(timelineDurationSec)} @ ${parsedTimeline.sequenceRate.exactFps}fps)\n`,
       );
       out.write(
-        `Proxy:    ${path.basename(proxyPath)} (${proxyProbe.width}x${proxyProbe.height} @ ${proxyProbe.fps.toFixed(2).replace(/\.00$/, '')}fps, ${formatDuration(proxyDurationSec)})\n`
+        `Proxy:    ${path.basename(proxyPath)} (${proxyProbe.width}x${proxyProbe.height} @ ${proxyProbe.fps.toFixed(2).replace(/\.00$/, "")}fps, ${formatDuration(proxyDurationSec)})\n`,
       );
 
       if (Math.abs(proxyDurationSec - timelineDurationSec) > 2.0) {
         err.write(
-          `Warning: Proxy duration (${formatDuration(proxyDurationSec)}) differs from timeline XML duration (${formatDuration(timelineDurationSec)}).\n`
+          `Warning: Proxy duration (${formatDuration(proxyDurationSec)}) differs from timeline XML duration (${formatDuration(timelineDurationSec)}).\n`,
         );
       }
 
       const analysisW = 320;
       const analysisH = 180;
       out.write(
-        `Analyzing at ${opts.keyframesOnly ? 'keyframes-only' : `${opts.sampleFps} fps`} (${analysisW}x${analysisH}), sensitivity=${opts.sensitivity} (trigger=${thresholdTag}, sustain=${formatThresholdTag(sustainScore)})...\n`
+        `Analyzing at ${opts.keyframesOnly ? "keyframes-only" : `${opts.sampleFps} fps`} (${analysisW}x${analysisH}), sensitivity=${opts.sensitivity} (trigger=${thresholdTag}, sustain=${formatThresholdTag(sustainScore)})...\n`,
       );
 
       const analyzer = new MotionAnalyzer({
@@ -521,10 +802,12 @@ export async function runCli(argv, io = {}) {
       let lastLineLen = 0;
 
       const formatStatus = (ts, elapsedSec, liveEvents) => {
-        const frac = proxyDurationSec > 0 ? Math.min(1, ts / proxyDurationSec) : 0;
+        const frac =
+          proxyDurationSec > 0 ? Math.min(1, ts / proxyDurationSec) : 0;
         const pct = (frac * 100).toFixed(1).padStart(5);
         const speed = elapsedSec > 0.2 ? ts / elapsedSec : 0;
-        const etaSec = speed > 0 ? Math.max(0, (proxyDurationSec - ts) / speed) : 0;
+        const etaSec =
+          speed > 0 ? Math.max(0, (proxyDurationSec - ts) / speed) : 0;
         const bar = renderProgressBar(frac);
         return (
           `${bar} ${pct}% | ${formatDuration(ts)} / ${formatDuration(proxyDurationSec)}` +
@@ -544,7 +827,10 @@ export async function runCli(argv, io = {}) {
           durationSec: proxyDurationSec,
         },
         ({ data, timestampSec }) => {
-          while (nextCutIdx < cutBoundaries.length && timestampSec >= cutBoundaries[nextCutIdx]) {
+          while (
+            nextCutIdx < cutBoundaries.length &&
+            timestampSec >= cutBoundaries[nextCutIdx]
+          ) {
             analyzer.reset();
             liveCounter.resetBoundary();
             nextCutIdx += 1;
@@ -562,7 +848,11 @@ export async function runCli(argv, io = {}) {
           const intervalMs = isTty ? 400 : 5000;
           if (now - lastReportMs >= intervalMs) {
             lastReportMs = now;
-            const status = formatStatus(timestampSec, (now - t0) / 1000, liveEvents);
+            const status = formatStatus(
+              timestampSec,
+              (now - t0) / 1000,
+              liveEvents,
+            );
             if (isTty) {
               const padded = status.padEnd(lastLineLen);
               lastLineLen = status.length;
@@ -571,7 +861,7 @@ export async function runCli(argv, io = {}) {
               out.write(`  ${status}\n`);
             }
           }
-        }
+        },
       );
 
       if (ptsTimes && ptsTimes.length > 0) {
@@ -583,11 +873,15 @@ export async function runCli(argv, io = {}) {
       const elapsedSec = (Date.now() - t0) / 1000;
       const speedMult = elapsedSec > 0 ? proxyDurationSec / elapsedSec : 0;
       if (isTty) {
-        const doneLine = formatStatus(proxyDurationSec, elapsedSec, liveCounter.count);
+        const doneLine = formatStatus(
+          proxyDurationSec,
+          elapsedSec,
+          liveCounter.count,
+        );
         out.write(`\r${doneLine.padEnd(lastLineLen)}\n`);
       }
       out.write(
-        `Decoded & analyzed ${samples.length} sample frames in ${elapsedSec.toFixed(1)}s (${speedMult.toFixed(1)}x realtime)\n`
+        `Decoded & analyzed ${samples.length} sample frames in ${elapsedSec.toFixed(1)}s (${speedMult.toFixed(1)}x realtime)\n`,
       );
 
       await fs.mkdir(path.dirname(cachePath), { recursive: true });
@@ -608,22 +902,28 @@ export async function runCli(argv, io = {}) {
             samples,
           },
           null,
-          2
+          2,
         ),
-        'utf8'
+        "utf8",
       );
       out.write(`Saved analysis cache to ${cachePath}\n`);
     }
   }
 
   const timelineDurationSec =
-    parsedTimeline.sequenceDurationFrames / parsedTimeline.sequenceRate.exactFps;
-  const spans = buildContinuousSpans(parsedTimeline.clipSummaries, timelineDurationSec);
+    parsedTimeline.sequenceDurationFrames /
+    parsedTimeline.sequenceRate.exactFps;
+  const spans = buildContinuousSpans(
+    parsedTimeline.clipSummaries,
+    timelineDurationSec,
+  );
   const allEvents = [];
 
   for (const span of spans) {
     const spanSamples = samples
-      .filter((s) => s.timestampSec >= span.startSec && s.timestampSec < span.endSec)
+      .filter(
+        (s) => s.timestampSec >= span.startSec && s.timestampSec < span.endSec,
+      )
       .map((s) => ({
         ...s,
         timestampSec: s.timestampSec - span.startSec,
@@ -650,10 +950,9 @@ export async function runCli(argv, io = {}) {
     }
   }
 
-  out.write('\n=== Detected Sections of Interest ===\n');
   if (allEvents.length === 0) {
     out.write(
-      `No events exceeded threshold (trigger=${thresholdTag}). Try --sensitivity high or lower --threshold.\n`
+      `No events exceeded threshold (trigger=${thresholdTag}). Try --sensitivity high or lower --threshold.\n`,
     );
     return 0;
   }
@@ -668,20 +967,24 @@ export async function runCli(argv, io = {}) {
   const tb = parsedTimeline.sequenceRate.timebase;
   const seqFps = parsedTimeline.sequenceRate.exactFps;
 
-  for (const s of result.slices) {
-    const inTc = formatTimecode(s.inFrame, tb);
-    const outTc = formatTimecode(s.outFrame, tb);
-    const dur = formatDuration((s.endFrame - s.startFrame) / seqFps);
-    out.write(
-      `  #${String(s.eventNumber).padStart(2, '0')} | ${s.clipName} | ${inTc} -> ${outTc} (${dur}) | peak=${s.peakScore.toFixed(1)}\n`
-    );
+  if (opts.verbose) {
+    out.write("\n=== Detected Sections of Interest ===\n");
+    for (const s of result.slices) {
+      const inTc = formatTimecode(s.inFrame, tb);
+      const outTc = formatTimecode(s.outFrame, tb);
+      const dur = formatDuration((s.endFrame - s.startFrame) / seqFps);
+      out.write(
+        `  #${String(s.eventNumber).padStart(2, "0")} | ${s.clipName} | ${inTc} -> ${outTc} (${dur}) | peak=${s.peakScore.toFixed(1)}\n`,
+      );
+    }
   }
 
   const totalKeptSec = result.timelineDurationFrames / seqFps;
-  const keptPct = timelineDurationSec > 0 ? (totalKeptSec / timelineDurationSec) * 100 : 0;
+  const keptPct =
+    timelineDurationSec > 0 ? (totalKeptSec / timelineDurationSec) * 100 : 0;
 
   out.write(
-    `\nSummary: ${allEvents.length} event(s) across ${result.clipCount} clip slice(s) | Kept ${formatDuration(totalKeptSec)} of ${formatDuration(timelineDurationSec)} (${keptPct.toFixed(1)}%)\n`
+    `\nSummary: ${allEvents.length} event(s) across ${result.clipCount} clip slice(s) | Kept ${formatDuration(totalKeptSec)} of ${formatDuration(timelineDurationSec)} (${keptPct.toFixed(1)}%)\n`,
   );
 
   if (opts.exportStills && proxyPath) {
@@ -694,27 +997,62 @@ export async function runCli(argv, io = {}) {
     }
     const stillsDir = path.resolve(opts.exportStills);
     await fs.mkdir(stillsDir, { recursive: true });
+    const stillPrefix = multi
+      ? `${path.basename(proxyPath, path.extname(proxyPath))}_`
+      : "";
     for (let idx = 0; idx < allEvents.length; idx += 1) {
       const ev = allEvents[idx];
-      const stillName = `jump_${String(idx + 1).padStart(3, '0')}.jpg`;
-      await extractThumbnail(ffmpegPath, proxyPath, ev.peakSec, path.join(stillsDir, stillName));
+      const stillName = `jump_${stillPrefix}${String(idx + 1).padStart(3, "0")}.jpg`;
+      await extractThumbnail(
+        ffmpegPath,
+        proxyPath,
+        ev.peakSec,
+        path.join(stillsDir, stillName),
+      );
     }
-    out.write(`Exported ${allEvents.length} peak thumbnail(s) to ${stillsDir}\n`);
+    out.write(
+      `Exported ${allEvents.length} peak thumbnail(s) to ${stillsDir}\n`,
+    );
   }
 
   if (opts.dryRun) {
-    out.write('Dry run enabled; XML file not written.\n');
+    out.write("Dry run enabled; XML file not written.\n");
     return 0;
   }
 
   const outputXml = defaultOutputPath(timelinePath, opts.output, thresholdTag);
   await fs.mkdir(path.dirname(outputXml), { recursive: true });
-  await fs.writeFile(outputXml, result.xml, 'utf8');
+  await fs.writeFile(outputXml, result.xml, "utf8");
 
   out.write(
     `\nWrote DaVinci Resolve XML: ${outputXml}\n` +
-      `Sequence "${result.sequenceName}" (${result.clipCount} clips, ${result.timelineDurationFrames} frames @ ${seqFps}fps)\n`
+      `Sequence "${result.sequenceName}" (${result.clipCount} clips, ${result.timelineDurationFrames} frames @ ${seqFps}fps)\n`,
   );
 
+  return 0;
+}
+
+/**
+ * Execute the CLI pipeline.
+ *
+ * @param {string[]} argv
+ * @param {{ stdout?: NodeJS.WritableStream, stderr?: NodeJS.WritableStream }} [io]
+ * @returns {Promise<number>}
+ */
+export async function runCli(argv, io = {}) {
+  const out = io.stdout || process.stdout;
+
+  const opts = parseArgs(argv);
+  if (opts.help || (opts.inputs.length === 0 && !opts.fromAnalysis)) {
+    out.write(getHelpText());
+    return opts.help ? 0 : 1;
+  }
+
+  const pairs = await buildFilePairs(opts);
+  const multi = pairs.length > 1;
+
+  for (const pair of pairs) {
+    await processOne(opts, pair, io, multi);
+  }
   return 0;
 }
