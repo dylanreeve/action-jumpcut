@@ -4,6 +4,9 @@ node_modules/
 # Examples folder
 examples/
 
+# Plans folder
+plans/
+
 # Test output
 coverage/
 .nyc_output/

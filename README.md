@@ -2,21 +2,25 @@
 
 A lightweight command-line tool that scans a lightweight **proxy video** exported from DaVinci Resolve alongside the timeline's **FCP 7 XML** (`xmeml`), detects sections of interest (e.g., horses jumping in a showjumping arena), and writes a trimmed DaVinci Resolve XML timeline pointing back to the original full-resolution source files.
 
+The primary use case is extracting highlights from long recordings of fixed cameras such as GoPros mounted within an event arena or other situation where useful action is relatively sparse within the larger recording.
+
+It has been designed and tested within a DaVinci Resolve workflow as an intermediate step in dailies/rushes processing, allowing for only useful sections to be rendered into proxies for offline editing, but may be applicable in other workflows.
+
 ## Workflow
 
-1. In DaVinci Resolve, drop a camera card's GoPro clips onto a timeline.
+1. In DaVinci Resolve, create a timeline with all the clips you want to analyze (e.g. all the recording from a single GoPro card).
 2. Export the timeline as **FCP 7 XML** (`File -> Export -> Timeline...` -> `.xml`).
-3. Render a lightweight proxy video of that timeline (recommended: **`640x360` H.264 MP4**, matching the timeline frame rate, audio disabled).
+3. Render a lightweight proxy video of that timeline (recommended: **`640x360` H.264 MP4 at ~1Mb/s**, matching the timeline frame rate, audio disabled).
 4. Run `jumpcut`:
    ```powershell
    # Windows
-   .\jumpcut.cmd "examples\261129_GP1.mp4" "examples\261129_GP1.xml"
+   .\jumpcut.cmd "examples\261129_GP1.mp4"
    ```
    ```bash
    # macOS / Linux
-   ./jumpcut.sh "examples/261129_GP1.mp4" "examples/261129_GP1.xml"
+   ./jumpcut.sh "examples/261129_GP1.mp4"
    ```
-   _(If the XML has the same filename stem and sits beside the MP4, you can omit the second argument. Several videos can be processed at once — see "Processing multiple videos" below.)_
+   _(If the Timeline XML has the same filename stem and sits beside the MP4 it will be automatically found, otherwise provide the XML filename as a second argument. Several videos can be processed at once — see "Processing multiple videos" below.)_
 5. Import the generated `<filename>_highlights_t<threshold>.xml` back into DaVinci Resolve (`File -> Import -> Timeline...`). All cuts link directly to the original 4K 50fps clips with realtime 25fps playback, linked stereo audio, and `Jump N` peak-motion markers preserved.
 
 ## Features
@@ -32,7 +36,7 @@ A lightweight command-line tool that scans a lightweight **proxy video** exporte
 - **Node.js** 20+ (download from https://nodejs.org — no install step needed beyond that)
 - **FFmpeg & FFprobe** — automatically discovered from `PATH`, `FFMPEG_PATH`/`FFPROBE_PATH`, or common per-platform locations.
 
-Supported on **Windows**, **macOS**, and **Linux**.
+Supported on **Windows** (and experimentally on **macOS**, and **Linux**)
 
 ## Getting Started (no npm install)
 
@@ -43,16 +47,16 @@ Supported on **Windows**, **macOS**, and **Linux**.
 3. Download and unzip the `jumpcut` release.
 4. Run the wrapper for your platform from inside the unzipped folder:
    - **Windows**: `jumpcut.cmd`
-   - **macOS / Linux**: `./jumpcut.sh` (run `chmod +x jumpcut.sh` once if your zip tool dropped the executable bit)
+   - **macOS / Linux**: `./jumpcut.sh` (run `chmod +x jumpcut.sh` if necessary to make the command executable)
 
 ## Command Reference
 
 ### Usage
 
 ```powershell
-jumpcut <proxy-video> [timeline.xml] [options]
-jumpcut <proxy-video>... [options]
-jumpcut --from-analysis <analysis.json> [options]
+jumpcut.cmd <proxy-video> [timeline.xml] [options]
+jumpcut.cmd <proxy-video>... [options]
+jumpcut.cmd --from-analysis <analysis.json> [options]
 ```
 
 ### Arguments
