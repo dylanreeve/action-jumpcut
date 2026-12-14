@@ -4,8 +4,9 @@ node_modules/
 # Examples folder
 examples/
 
-# Plans folder
+# Plans & docs folder
 plans/
+docs/
 
 # Test output
 coverage/

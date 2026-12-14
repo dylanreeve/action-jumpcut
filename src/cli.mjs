@@ -16,6 +16,7 @@ import {
   streamGrayFrames,
 } from "./ffmpeg.mjs";
 import { parseResolveXml, sliceResolveXml } from "./xmeml.mjs";
+import { emitMarkers, parseMarkerOffset } from "./markers.mjs";
 
 export function formatDuration(seconds) {
   const s = Math.max(0, seconds);
@@ -63,6 +64,12 @@ Options:
   --hwaccel <mode>            FFmpeg hardware decode: none | auto | d3d11va | cuda (default: none)
   --roi <x,y,w,h>             Normalized detection area 0..1 (e.g. 0.1,0.2,0.8,0.8)
   --no-markers                Omit peak-motion timeline markers from the output XML
+  --markers-only [resolve|avid] Emit only peak-motion markers (no clip slicing):
+                                resolve (default) writes a Resolve marker-only XML;
+                                avid writes an Avid tab-separated text file
+  --markers-offset <tc|frames>  Offset applied to marker timecodes on output:
+                                HH:MM:SS:FF, +HH:MM:SS:FF, -HH:MM:SS:FF
+                                (timecode offset) or a frame count (e.g. -90000)
   --reanalyze                 Ignore cached <proxy>.analysis.json and re-scan the proxy video
   --save-analysis <file>      Override path where the motion analysis JSON cache is saved. Single-file use only.
   --from-analysis <file>      Re-segment & export XML from a specific analysis JSON file. Single-file use only.
@@ -105,6 +112,9 @@ export function parseArgs(argv) {
     hwaccel: "none",
     roi: null,
     includeMarkers: true,
+    markersOnly: false,
+    markersFormat: "resolve",
+    markersOffset: null,
     reanalyze: false,
     saveAnalysis: null,
     fromAnalysis: null,
@@ -142,6 +152,22 @@ export function parseArgs(argv) {
       opts.keyframesOnly = true;
     } else if (arg === "--no-markers") {
       opts.includeMarkers = false;
+    } else if (arg === "--markers-only") {
+      opts.markersOnly = true;
+      if (i + 1 < argv.length && !argv[i + 1].startsWith("-")) {
+        const val = argv[i + 1].toLowerCase();
+        if (val === "resolve" || val === "avid") {
+          opts.markersFormat = val;
+          i += 1;
+        } else {
+          throw new Error(
+            `Invalid value for --markers-only: "${argv[i + 1]}" (expected resolve or avid).`,
+          );
+        }
+      }
+    } else if (arg === "--markers-offset") {
+      opts.markersOffset = requireValue(i, arg);
+      i += 1;
     } else if (arg === "--reanalyze") {
       opts.reanalyze = true;
     } else if (arg === "--dry-run") {
@@ -213,6 +239,12 @@ export function parseArgs(argv) {
     } else {
       opts.inputs.push(arg);
     }
+  }
+
+  if (opts.markersOnly && !opts.includeMarkers) {
+    throw new Error(
+      "--markers-only cannot be combined with --no-markers.",
+    );
   }
 
   return opts;
@@ -346,6 +378,14 @@ export function defaultOutputPath(timelinePath, explicitOutput, thresholdTag) {
   const dir = path.dirname(timelinePath);
   const stem = path.basename(timelinePath, path.extname(timelinePath));
   return path.join(dir, `${stem}_highlights_t${thresholdTag}.xml`);
+}
+
+export function defaultMarkersOutputPath(timelinePath, explicitOutput, format) {
+  if (explicitOutput) return path.resolve(explicitOutput);
+  const dir = path.dirname(timelinePath);
+  const stem = path.basename(timelinePath, path.extname(timelinePath));
+  const ext = format === "avid" ? ".txt" : ".xml";
+  return path.join(dir, `${stem}_markers${ext}`);
 }
 
 function sameRoi(a, b) {
@@ -953,6 +993,59 @@ async function processOne(opts, pair, io, multi) {
   if (allEvents.length === 0) {
     out.write(
       `No events exceeded threshold (trigger=${thresholdTag}). Try --sensitivity high or lower --threshold.\n`,
+    );
+    return 0;
+  }
+
+  if (opts.markersOnly) {
+    let offsetFrames = 0;
+    if (typeof opts.markersOffset === "string") {
+      offsetFrames = parseMarkerOffset(
+        opts.markersOffset,
+        parsedTimeline.sequenceRate.timebase,
+      );
+    }
+    const { text, extension } = emitMarkers(
+      allEvents,
+      parsedTimeline,
+      opts.markersFormat,
+      offsetFrames,
+    );
+    const outputPath = defaultMarkersOutputPath(
+      timelinePath,
+      opts.output,
+      opts.markersFormat,
+    );
+
+    if (opts.verbose) {
+      out.write("\n=== Detected Sections of Interest ===\n");
+      const seqFps = parsedTimeline.sequenceRate.exactFps;
+      const tb = parsedTimeline.sequenceRate.timebase;
+      for (let i = 0; i < allEvents.length; i += 1) {
+        const ev = allEvents[i];
+        const pSec = typeof ev.peakSec === "number" ? ev.peakSec : ev.startSec;
+        let peakFrame = Math.max(0, Math.round(pSec * seqFps));
+        peakFrame = Math.max(0, peakFrame + offsetFrames);
+        const peakTc = formatTimecode(peakFrame, tb);
+        out.write(
+          `  #${String(i + 1).padStart(2, "0")} | peak=${peakTc} | score=${(
+            ev.peakScore ?? 0
+          ).toFixed(1)}\n`,
+        );
+      }
+    }
+
+    if (opts.dryRun) {
+      out.write("Dry run enabled; markers file not written.\n");
+      return 0;
+    }
+
+    await fs.mkdir(path.dirname(outputPath), { recursive: true });
+    await fs.writeFile(outputPath, text, "utf8");
+
+    out.write(
+      `\nWrote markers: ${outputPath}\n` +
+        `Events marked: ${allEvents.length}\n`,
     );
     return 0;
   }
