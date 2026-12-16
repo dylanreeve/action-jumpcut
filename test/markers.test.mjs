@@ -26,7 +26,7 @@ test("parseArgs recognizes --markers-only with no value (defaults to resolve)", 
   assert.equal(opts.markersFormat, "resolve");
 });
 
-test("parseArgs recognizes --markers-only resolve and --markers-only avid", () => {
+test("parseArgs recognizes --markers-only resolve, avid, and xml", () => {
   assert.equal(
     parseArgs(["examples\\261129_GP1.mp4", "--markers-only", "resolve"])
       .markersFormat,
@@ -36,6 +36,11 @@ test("parseArgs recognizes --markers-only resolve and --markers-only avid", () =
     parseArgs(["examples\\261129_GP1.mp4", "--markers-only", "avid"])
       .markersFormat,
     "avid",
+  );
+  assert.equal(
+    parseArgs(["examples\\261129_GP1.mp4", "--markers-only", "xml"])
+      .markersFormat,
+    "xml",
   );
 });
 
@@ -87,9 +92,84 @@ test("parseMarkerOffset rejects invalid values", () => {
   assert.throws(() => parseMarkerOffset("1:2:3:4", 25), /Invalid --markers-offset/);
 });
 
-test("emitMarkers resolve produces a marker-only Resolve XML", () => {
+test("emitMarkers resolve produces a Resolve EDL marker list", () => {
   const parsed = parseResolveXml(EXAMPLE_XML_TEXT);
   const { text, extension } = emitMarkers(EVENTS, parsed, "resolve");
+
+  assert.equal(extension, ".edl");
+  assert.match(text, /TITLE:/);
+  assert.match(text, /FCM: NON-DROP FRAME/);
+  // One EDL entry per event
+  const eventCount = (text.match(/^\d{3}  \d{3}      V     C        /gm) || [])
+    .length;
+  assert.equal(eventCount, EVENTS.length);
+  // Each entry has |C: color, |M: name, |D: duration tags
+  assert.match(text, /\|C:ResolveColor/);
+  assert.match(text, /\|M:Motion \d+/);
+  assert.match(text, /\|D:1/);
+  // First marker at 13s -> 00:00:13:00
+  assert.match(text, /00:00:13:00/);
+  // Marker names present
+  assert.match(text, /\|M:Motion 1/);
+  assert.match(text, /\|M:Motion 2/);
+  assert.match(text, /\|M:Motion 3/);
+});
+
+test("emitMarkers resolve EDL places markers at peak frames", () => {
+  const parsed = parseResolveXml(EXAMPLE_XML_TEXT);
+  const { text } = emitMarkers(EVENTS, parsed, "resolve");
+
+  // 13s * 25fps = 325 frames = 00:00:13:00
+  // 102.5s * 25fps = 2562.5 -> 2563 frames = 00:01:42:13
+  // 422s * 25fps = 10550 frames = 00:07:02:00
+  assert.match(text, /00:00:13:00/);
+  assert.match(text, /00:01:42:13/);
+  assert.match(text, /00:07:02:00/);
+});
+
+test("emitMarkers avid produces tab-separated marker text", () => {
+  const parsed = parseResolveXml(EXAMPLE_XML_TEXT);
+  const { text, extension } = emitMarkers(EVENTS, parsed, "avid");
+
+  assert.equal(extension, ".txt");
+  const lines = text.trimEnd().split("\n");
+  assert.equal(lines.length, EVENTS.length);
+
+  // Each line: Username<TAB>Timecode<TAB>Track<TAB>Colour<TAB>
+  //   Marker Comment<TAB>Marker duration<TAB>Marker Name<TAB>Colour
+  for (let idx = 0; idx < lines.length; idx += 1) {
+    const line = lines[idx];
+    const cols = line.split("\t");
+    assert.equal(cols.length, 8, `line ${idx} has 8 columns`);
+    assert.equal(cols[0], "Jumpcut"); // Username
+    assert.match(cols[1], /^\d{2}:\d{2}:\d{2}:\d{2}$/); // Timecode
+    assert.equal(cols[2], "V1"); // Track
+    assert.equal(cols[3], "Cyan"); // Colour
+    assert.equal(cols[4], `Peak motion score: ${EVENTS[idx].peakScore.toFixed(1)}`); // Marker Comment
+    assert.equal(cols[5], "0"); // Marker duration
+    assert.equal(cols[6], `Motion ${idx + 1}`); // Marker Name
+    assert.equal(cols[7], "Cyan"); // Colour again
+  }
+
+  // Sorted by timecode
+  const timecodes = lines.map((l) => l.split("\t")[1]);
+  assert.deepEqual(timecodes, [...timecodes].sort());
+
+  // First marker at 13s -> 00:00:13:00
+  const firstCols = lines[0].split("\t");
+  assert.equal(firstCols[0], "Jumpcut");
+  assert.equal(firstCols[1], "00:00:13:00");
+  assert.equal(firstCols[2], "V1");
+  assert.equal(firstCols[3], "Cyan");
+  assert.equal(firstCols[4], "Peak motion score: 18.4");
+  assert.equal(firstCols[5], "0");
+  assert.equal(firstCols[6], "Motion 1");
+  assert.equal(firstCols[7], "Cyan");
+});
+
+test("emitMarkers xml produces a Resolve FCP 7 XML marker-only timeline", () => {
+  const parsed = parseResolveXml(EXAMPLE_XML_TEXT);
+  const { text, extension } = emitMarkers(EVENTS, parsed, "xml");
 
   assert.equal(extension, ".xml");
   assert.match(text, /<\?xml version="1\.0" encoding="UTF-8"\?>/);
@@ -119,9 +199,9 @@ test("emitMarkers resolve produces a marker-only Resolve XML", () => {
   assert.equal(reparsed.videoTracks[0].clipitems.length, 0);
 });
 
-test("emitMarkers resolve places markers at peak frames", () => {
+test("emitMarkers xml places markers at peak frames", () => {
   const parsed = parseResolveXml(EXAMPLE_XML_TEXT);
-  const { text } = emitMarkers(EVENTS, parsed, "resolve");
+  const { text } = emitMarkers(EVENTS, parsed, "xml");
 
   // 13s * 25fps = 325 frames; 102.5s * 25fps = 2562.5 -> 2563; 422s * 25 = 10550
   assert.match(text, /<in>325<\/in>/);
@@ -132,60 +212,33 @@ test("emitMarkers resolve places markers at peak frames", () => {
   assert.equal(outMinusOne, EVENTS.length + 1);
 });
 
-test("emitMarkers avid produces tab-separated marker text", () => {
-  const parsed = parseResolveXml(EXAMPLE_XML_TEXT);
-  const { text, extension } = emitMarkers(EVENTS, parsed, "avid");
-
-  assert.equal(extension, ".txt");
-  const lines = text.trimEnd().split("\n");
-  assert.equal(lines.length, EVENTS.length);
-
-  // Each line: Username<TAB>Timecode<TAB>Track<TAB>Colour<TAB>
-  //   Marker Comment<TAB>Marker duration<TAB>Marker Name<TAB>Colour
-  for (let idx = 0; idx < lines.length; idx += 1) {
-    const line = lines[idx];
-    const cols = line.split("\t");
-    assert.equal(cols.length, 8, `line ${idx} has 8 columns`);
-    assert.equal(cols[0], "Jumpcut"); // Username
-    assert.match(cols[1], /^\d{2}:\d{2}:\d{2}:\d{2}$/); // Timecode
-    assert.equal(cols[2], "V1"); // Track
-    assert.equal(cols[3], "Cyan"); // Colour
-    assert.equal(cols[4], `Peak motion score: ${EVENTS[idx].peakScore.toFixed(1)}`); // Marker Comment (detail)
-    assert.equal(cols[5], "0"); // Marker duration
-    assert.equal(cols[6], `Motion ${idx + 1}`); // Marker Name
-    assert.equal(cols[7], "Cyan"); // Colour again
-  }
-
-  // Sorted by timecode
-  const timecodes = lines.map((l) => l.split("\t")[1]);
-  assert.deepEqual(timecodes, [...timecodes].sort());
-
-  // First marker at 13s -> 00:00:13:00
-  const firstCols = lines[0].split("\t");
-  assert.equal(firstCols[0], "Jumpcut");
-  assert.equal(firstCols[1], "00:00:13:00");
-  assert.equal(firstCols[2], "V1");
-  assert.equal(firstCols[3], "Cyan");
-  assert.equal(firstCols[4], "Peak motion score: 18.4");
-  assert.equal(firstCols[5], "0");
-  assert.equal(firstCols[6], "Motion 1");
-  assert.equal(firstCols[7], "Cyan");
-});
-
 test("defaultMarkersOutputPath derives name per format", () => {
   const dir = "/tmp/proj";
   const tl = path.join(dir, "show.xml");
   assert.equal(
     defaultMarkersOutputPath(tl, null, "resolve"),
-    path.join(dir, "show_markers.xml"),
+    path.join(dir, "show_markers.edl"),
   );
   assert.equal(
     defaultMarkersOutputPath(tl, null, "avid"),
     path.join(dir, "show_markers.txt"),
   );
   assert.equal(
-    defaultMarkersOutputPath(tl, "/custom/out.txt", "resolve"),
+    defaultMarkersOutputPath(tl, null, "xml"),
+    path.join(dir, "show_markers.xml"),
+  );
+  // --output overrides
+  assert.equal(
+    defaultMarkersOutputPath(tl, "/custom/out.edl", "resolve"),
+    path.resolve("/custom/out.edl"),
+  );
+  assert.equal(
+    defaultMarkersOutputPath(tl, "/custom/out.txt", "avid"),
     path.resolve("/custom/out.txt"),
+  );
+  assert.equal(
+    defaultMarkersOutputPath(tl, "/custom/out.xml", "xml"),
+    path.resolve("/custom/out.xml"),
   );
 });
 
@@ -229,7 +282,7 @@ async function writeCacheFixture(tmpDir, name) {
   return { proxyPath, timelinePath, cachePath };
 }
 
-test("runCli markers-only resolve writes _markers.xml", async () => {
+test("runCli markers-only resolve writes _markers.edl", async () => {
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "jumpcut-markers-"));
   try {
     const { proxyPath, timelinePath } = await writeCacheFixture(
@@ -245,6 +298,38 @@ test("runCli markers-only resolve writes _markers.xml", async () => {
 
     const code = await runCli(
       [proxyPath, "--threshold", "15", "--markers-only"],
+      { stdout },
+    );
+
+    assert.equal(code, 0);
+    const expectedEdl = path.join(tmpDir, "demo_proxy_markers.edl");
+    const outEdl = await fs.readFile(expectedEdl, "utf8");
+    assert.match(outEdl, /TITLE:/);
+    assert.match(outEdl, /FCM: NON-DROP FRAME/);
+    assert.match(outEdl, /\|M:Motion 1/);
+    assert.match(outputText, /Wrote markers:.*demo_proxy_markers\.edl/);
+    assert.match(outputText, /Events marked: 1/);
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("runCli markers-only xml writes _markers.xml", async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "jumpcut-markers-xml-"));
+  try {
+    const { proxyPath, timelinePath } = await writeCacheFixture(
+      tmpDir,
+      "demo_proxy",
+    );
+
+    const stdout = new PassThrough();
+    let outputText = "";
+    stdout.on("data", (chunk) => {
+      outputText += chunk.toString("utf8");
+    });
+
+    const code = await runCli(
+      [proxyPath, "--threshold", "15", "--markers-only", "xml"],
       { stdout },
     );
 
@@ -392,10 +477,10 @@ test("runCli markers-only --dry-run writes nothing", async () => {
       outputText,
       /Dry run enabled; markers file not written\./,
     );
-    const expectedXml = path.join(tmpDir, "demo_proxy_markers.xml");
+    const expectedEdl = path.join(tmpDir, "demo_proxy_markers.edl");
     let exists = false;
     try {
-      await fs.stat(expectedXml);
+      await fs.stat(expectedEdl);
       exists = true;
     } catch {
       // not found

@@ -6,4 +6,3 @@ Candidates identified while implementing markers-only support; none are required
 - **`--output` as directory or template**: currently rejected with multiple proxies. Could accept an output directory (deriving `<stem>_highlights_t<threshold>.xml` per input) or a name template.
 - **Per-file `--name`**: currently one sequence name applies to every file in a run.
 - **Avid marker input parsing**: read Avid `.txt`/`.xml` marker files to feed pre-existing markers instead of re-detecting motion.
-- **`avid-xml` marker output**: add an Avid-style `<Markers>` XML flavor alongside the existing `.txt` emitter.

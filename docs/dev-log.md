@@ -1,30 +1,32 @@
 # Dev Log
 
-## 2026-12-14 — `--markers-only` option + Avid-style marker output
+## 2026-12-16 — `--markers-only` format restructuring (resolve = EDL default)
 
-**Goal:** Let `jumpcut` emit only peak-motion markers (no clip slicing) behind `--markers-only`, writing either a Resolve FCP 7 XML marker-only timeline (`resolve`, default) or an Avid tab-separated text file (`avid`). Also added `--markers-offset` to shift marker timecodes on output.
+**Goal:** Change `--markers-only` default output from Resolve FCP 7 XML to Resolve EDL, and add `xml` as an explicit format option for FCP7 XML output.
 
 ### Changes (`src/cli.mjs`)
-- Added `--markers-only [resolve|avid]` to `parseArgs` (defaults to `resolve` when the flag is given bare). `--markers-only avid` selects the Avid text emitter. Invalid values and the `--no-markers` combination are rejected with clear parse errors.
-- Added `--markers-offset <tc|frames>` to `parseArgs`: `HH:MM:SS:FF`, `+HH:MM:SS:FF`, `-HH:MM:SS:FF` (timecode offset) or a frame count (e.g. `-90000`). The raw string is stored and parsed in `processOne` once the timeline's timebase is known.
-- Added `defaultMarkersOutputPath(timelinePath, explicitOutput, format)`: `<stem>_markers.xml` for `resolve`, `<stem>_markers.txt` for `avid`; `--output` overrides.
-- Added a markers-only branch in `processOne`: after motion segmentation, when `--markers-only` is set it emits markers via `src/markers.mjs`, writes the markers file (respecting `--dry-run`), and skips `sliceResolveXml`/clip slicing entirely. `--verbose` still lists detected events; `--from-analysis` and multiple proxies work unchanged.
+- `--markers-only [resolve|avid|xml]`: `resolve` (default) now emits a Resolve EDL marker list; `avid` emits Avid tab-separated text; `xml` emits Resolve FCP 7 XML marker-only timeline.
+- Invalid values and the `--no-markers` combination are rejected with clear parse errors.
+- Updated `defaultMarkersOutputPath`: resolve → `<stem>_markers.edl`, avid → `<stem>_markers.txt`, xml → `<stem>_markers.xml`; `--output` overrides.
 
-### New file (`src/markers.mjs`)
+### Changes (`src/markers.mjs`)
 - `emitMarkers(events, parsedTimeline, format, offsetFrames)` → `{ text, extension }`. `offsetFrames` is applied to every marker's timeline position before formatting (clamped at 0).
-  - `resolve`: FCP 7 XML `<xmeml><sequence>` with `<name>`, `<duration>`, `<rate>`, an empty `<media><video><track>`, and one `<marker>` per event at its peak frame (NDF timecode via `formatTimecode`). Sequence name ends ` - Markers`. No clipitems.
-  - `avid`: tab-separated `USERNAME<TAB>TIMECODE<TAB>TRACK<TAB>COLOUR<TAB>MARKER COMMENT<TAB>MARKER DURATION<TAB>MARKER NAME<TAB>COLOUR` lines (8 columns), matching Avid's marker export format. Defaults: Username=`Jumpcut`, Track=`V1`, Colour=`Cyan`, Marker duration=`0`, Marker Name=`Motion N`, Marker Comment=`Peak motion score: X.X`.
+  - `resolve` (default): Resolve EDL format matching `examples/resolve-markers.edl` — `TITLE:`, `FCM: NON-DROP FRAME`, per-event entries with timecodes and `|C:<color>`, `|M:<name>`, `|D:1` tags. Extension: `.edl`.
+  - `avid`: tab-separated `USERNAME<TAB>TIMECODE<TAB>TRACK<TAB>COLOUR<TAB>MARKER COMMENT<TAB>MARKER DURATION<TAB>MARKER NAME<TAB>COLOUR` lines (8 columns). Extension: `.txt`.
+  - `xml`: Resolve FCP 7 XML marker-only timeline (`<xmeml><sequence>` + `<marker>` elements, no clipitems). Extension: `.xml`.
 - `parseMarkerOffset(offsetStr, timebase)` → frame offset (may be negative). Parses timecode offsets (`HH:MM:SS:FF`, `+HH:MM:SS:FF`, `-HH:MM:SS:FF`) and frame-count offsets (`+N`, `-N`, `N`).
 
 ### Tests (`test/markers.test.mjs`)
-- Unit: `--markers-only` parsing (default resolve, explicit resolve/avid, invalid value, `--no-markers` exclusion); `parseMarkerOffset` (timecode/frame-count parsing, invalid values); `emitMarkers` resolve XML structure (markers present, no clipitems, round-trips through `parseResolveXml`, peak-frame placement); `emitMarkers` avid-txt 8 columns, sorting, timecode format; `defaultMarkersOutputPath`.
-- CLI e2e (cache-based, no ffmpeg): markers-only resolve writes `_markers.xml`; markers-only avid writes `_markers.txt`; markers-only avid with `--markers-offset` shifts timecodes; `--dry-run` writes nothing; `--no-markers --markers-only` rejected.
+- Unit: `--markers-only` parsing (default resolve, explicit resolve/avid/xml, invalid value, `--no-markers` exclusion); `parseMarkerOffset`; `emitMarkers` for all three formats (EDL structure, EDL peak-frame placement, avid-txt 8 columns, xml XML structure and round-trip); `defaultMarkersOutputPath`.
+- CLI e2e (cache-based, no ffmpeg): markers-only resolve writes `_markers.edl`; markers-only xml writes `_markers.xml`; markers-only avid writes `_markers.txt`; markers-only avid with `--markers-offset` shifts timecodes; `--dry-run` writes nothing; `--no-markers --markers-only` rejected.
 
-`npm test`: all new marker tests pass (29/30; the single `expandGlobs` failure is pre-existing and unrelated — the `examples/` folder ships 3 `*_highlights_t*.xml` files while that test expects 4).
+`npm test`: all new marker tests pass (32/33; the single `expandGlobs` failure is pre-existing and unrelated — the `examples/` folder ships 3 `*_highlights_t*.xml` files while that test expects 4).
 
 ### Docs (`README.md`)
-- `--markers-only` and `--markers-offset` rows added to the options table.
-- "Markers-only output" section updated with corrected Avid 8-column format and `--markers-offset` examples.
+- `--markers-only` row updated in options table to document all three formats.
+- "Markers-only output" section updated with EDL (default), avid, and xml format descriptions and examples.
+
+## 2026-12-14 — `--markers-only` option + Avid-style marker output
 
 ## 2026-12-12 — Multiple-file wildcard support + `--verbose` event listing
 

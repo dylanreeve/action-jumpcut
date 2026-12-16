@@ -9,6 +9,16 @@ function markerName(eventNumber) {
   return `Motion ${eventNumber}`;
 }
 
+// Resolve EDL color cycle used for exported markers.
+const EDL_COLORS = [
+  "ResolveColorRed",
+  "ResolveColorGreen",
+  "ResolveColorBlue",
+  "ResolveColorYellow",
+  "ResolveColorCyan",
+  "ResolveColorMagenta",
+];
+
 // Avid text-marker color used for every exported marker, matching the Avid
 // export example (examples/261128_GP2_markers-out.txt).
 const AVID_MARKER_COLOR = "Cyan";
@@ -77,7 +87,10 @@ export function parseMarkerOffset(offsetStr, timebase) {
  *   sequenceDurationFrames: number,
  *   sequenceRate: { timebase: number, exactFps: number }
  * }} parsedTimeline
- * @param {"resolve" | "avid"} format
+ * @param {"resolve" | "avid" | "xml"} format
+ *   - `resolve` (default): Resolve EDL marker list (`.edl`)
+ *   - `avid`: Avid tab-separated text file (`.txt`)
+ *   - `xml`: Resolve FCP 7 XML marker-only timeline (`.xml`)
  * @param {number} [offsetFrames=0] frame offset applied to every marker's
  *   timeline position before formatting (may be negative, clamped at 0)
  * @returns {{ text: string, extension: string }}
@@ -103,49 +116,85 @@ export function emitMarkers(events, parsedTimeline, format, offsetFrames = 0) {
     };
   }
 
-  // resolve: Resolve FCP 7 XML marker-only timeline (no clipitems)
-  const markers = events.map((ev, idx) => {
-    const eventNumber = idx + 1;
-    let peakTimelineFrame = Math.max(0, Math.round(peakSec(ev) * seqFps));
-    peakTimelineFrame = Math.max(0, peakTimelineFrame + offsetFrames);
-    return makeNode("marker", "", {}, [
-      makeNode("comment", markerComment(ev.peakScore)),
-      makeNode("name", markerName(eventNumber)),
-      makeNode("in", peakTimelineFrame),
+  if (format === "xml") {
+    // Resolve FCP 7 XML marker-only timeline (no clipitems)
+    const markers = events.map((ev, idx) => {
+      const eventNumber = idx + 1;
+      let peakTimelineFrame = Math.max(0, Math.round(peakSec(ev) * seqFps));
+      peakTimelineFrame = Math.max(0, peakTimelineFrame + offsetFrames);
+      return makeNode("marker", "", {}, [
+        makeNode("comment", markerComment(ev.peakScore)),
+        makeNode("name", markerName(eventNumber)),
+        makeNode("in", peakTimelineFrame),
+        makeNode("out", -1),
+      ]);
+    });
+
+    const outRoot = {
+      tag: "xmeml",
+      attrs: { version: "5" },
+      children: [],
+      text: "",
+    };
+    const outSeq = makeNode("sequence", "", {}, [
+      makeNode("name", `${parsedTimeline.sequenceName} - Markers`),
+      makeNode("duration", parsedTimeline.sequenceDurationFrames),
+      makeNode("rate", "", {}, [
+        makeNode("timebase", timebase),
+        makeNode("ntsc", "FALSE"),
+      ]),
+      makeNode("in", -1),
       makeNode("out", -1),
+      makeNode("media", "", {}, [
+        makeNode("video", "", {}, [
+          makeNode("track", "", {}, []),
+        ]),
+      ]),
+      ...markers,
     ]);
+    outRoot.children.push(outSeq);
+
+    const xml = [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      "<!DOCTYPE xmeml>",
+      serializeNode(outRoot, ""),
+      "",
+    ].join("\n");
+
+    return { text: xml, extension: ".xml" };
+  }
+
+  // resolve (default): Resolve EDL marker list
+  // Format (based on examples/resolve-markers.edl):
+  //   TITLE: <title>
+  //   FCM: NON-DROP FRAME
+  //
+  //   <event#>  <reel>      V     C        <src_in> <src_out> <rec_in> <rec_out>
+  //   <comment> |C:<color> |M:<name> |D:<duration>
+  //
+  const reelId = "001";
+  const title = parsedTimeline.sequenceName;
+  const lines = [`TITLE: ${title}`, "FCM: NON-DROP FRAME", ""];
+
+  events.forEach((ev, idx) => {
+    const eventNumber = idx + 1;
+    let frame = Math.max(0, Math.round(peakSec(ev) * seqFps));
+    frame = Math.max(0, frame + offsetFrames);
+    const tc = formatTimecode(frame, timebase);
+    const outTc = formatTimecode(frame + 1, timebase); // duration of 1 frame
+
+    const eventNumStr = String(eventNumber).padStart(3, "0");
+    const reelStr = String(reelId).padStart(3, "0");
+    const edlLine = `${eventNumStr}  ${reelStr}      V     C        ${tc} ${outTc} ${tc} ${outTc}  `;
+
+    const color = EDL_COLORS[idx % EDL_COLORS.length];
+    const markerLine = `${markerComment(ev.peakScore)} |C:${color} |M:${markerName(eventNumber)} |D:1`;
+
+    lines.push(edlLine, markerLine, "");
   });
 
-  const outRoot = {
-    tag: "xmeml",
-    attrs: { version: "5" },
-    children: [],
-    text: "",
+  return {
+    text: lines.join("\n"),
+    extension: ".edl",
   };
-  const outSeq = makeNode("sequence", "", {}, [
-    makeNode("name", `${parsedTimeline.sequenceName} - Markers`),
-    makeNode("duration", parsedTimeline.sequenceDurationFrames),
-    makeNode("rate", "", {}, [
-      makeNode("timebase", timebase),
-      makeNode("ntsc", "FALSE"),
-    ]),
-    makeNode("in", -1),
-    makeNode("out", -1),
-    makeNode("media", "", {}, [
-      makeNode("video", "", {}, [
-        makeNode("track", "", {}, []),
-      ]),
-    ]),
-    ...markers,
-  ]);
-  outRoot.children.push(outSeq);
-
-  const xml = [
-    '<?xml version="1.0" encoding="UTF-8"?>',
-    "<!DOCTYPE xmeml>",
-    serializeNode(outRoot, ""),
-    "",
-  ].join("\n");
-
-  return { text: xml, extension: ".xml" };
 }

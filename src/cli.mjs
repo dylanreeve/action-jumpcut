@@ -64,9 +64,10 @@ Options:
   --hwaccel <mode>            FFmpeg hardware decode: none | auto | d3d11va | cuda (default: none)
   --roi <x,y,w,h>             Normalized detection area 0..1 (e.g. 0.1,0.2,0.8,0.8)
   --no-markers                Omit peak-motion timeline markers from the output XML
-  --markers-only [resolve|avid] Emit only peak-motion markers (no clip slicing):
-                                resolve (default) writes a Resolve marker-only XML;
-                                avid writes an Avid tab-separated text file
+  --markers-only [resolve|avid|xml] Emit only peak-motion markers (no clip slicing):
+                                resolve (default) writes a Resolve EDL marker list;
+                                avid writes an Avid tab-separated text file;
+                                xml writes a Resolve FCP 7 XML marker-only timeline
   --markers-offset <tc|frames>  Offset applied to marker timecodes on output:
                                 HH:MM:SS:FF, +HH:MM:SS:FF, -HH:MM:SS:FF
                                 (timecode offset) or a frame count (e.g. -90000)
@@ -156,12 +157,12 @@ export function parseArgs(argv) {
       opts.markersOnly = true;
       if (i + 1 < argv.length && !argv[i + 1].startsWith("-")) {
         const val = argv[i + 1].toLowerCase();
-        if (val === "resolve" || val === "avid") {
+        if (val === "resolve" || val === "avid" || val === "xml") {
           opts.markersFormat = val;
           i += 1;
         } else {
           throw new Error(
-            `Invalid value for --markers-only: "${argv[i + 1]}" (expected resolve or avid).`,
+            `Invalid value for --markers-only: "${argv[i + 1]}" (expected resolve, avid, or xml).`,
           );
         }
       }
@@ -384,7 +385,7 @@ export function defaultMarkersOutputPath(timelinePath, explicitOutput, format) {
   if (explicitOutput) return path.resolve(explicitOutput);
   const dir = path.dirname(timelinePath);
   const stem = path.basename(timelinePath, path.extname(timelinePath));
-  const ext = format === "avid" ? ".txt" : ".xml";
+  const ext = format === "avid" ? ".txt" : format === "xml" ? ".xml" : ".edl";
   return path.join(dir, `${stem}_markers${ext}`);
 }
 
