@@ -70,34 +70,34 @@ jumpcut.cmd --from-analysis <analysis.json> [options]
 
 ### Options
 
-| Flag               | Alias | Description                                                                                                                                          | Default                                  |
-| ------------------ | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
-| `--timeline`       | `-t`  | Path to exported Resolve FCP 7 XML timeline                                                                                                          | auto-matched                             |
-| `--output`         | `-o`  | Output XML path                                                                                                                                      | `<timeline>_highlights_t<threshold>.xml` |
-| `--name`           | `-n`  | Output sequence name in Resolve                                                                                                                      | `"<name> - Highlights (t=<threshold>)"`  |
-| `--pre`            |       | Buffer before each action event (seconds)                                                                                                            | `3.0`                                    |
-| `--post`           |       | Buffer after each action event (seconds)                                                                                                             | `2.0`                                    |
-| `--sensitivity`    | `-s`  | Preset: `low` \| `medium` \| `high`                                                                                                                  | `medium`                                 |
-| `--threshold`      |       | Custom trigger score (overrides sensitivity trigger)                                                                                                 | from sensitivity                         |
-| `--min-duration`   |       | Minimum active motion duration to keep (seconds)                                                                                                     | `0.4`                                    |
-| `--merge-gap`      |       | Merge motion bursts closer than this gap (seconds)                                                                                                   | `3.0`                                    |
-| `--gap`            |       | Empty gap inserted between separate events on timeline (seconds)                                                                                     | `0`                                      |
-| `--sample-fps`     |       | Frames per second to analyze in proxy                                                                                                                | `4`                                      |
-| `--keyframes`      |       | Decode proxy keyframes only                                                                                                                          | `false`                                  |
-| `--hwaccel`        |       | FFmpeg hardware decode: `none` \| `auto` \| platform name (Windows: `d3d11va`, `cuda`; macOS: `videotoolbox`; Linux: `vaapi`)                        | `none`                                   |
-| `--roi`            |       | Normalized detection area 0..1 where 0.5 is the center of frame (e.g. `0.1,0.2,0.8,0.8`)                                                             | full frame                               |
-| `--no-markers`     |       | Omit peak-motion timeline markers from output XML                                                                                                    | `false`                                  |
+| Flag               | Alias | Description                                                                                                                                                                                                 | Default                                  |
+| ------------------ | ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
+| `--timeline`       | `-t`  | Path to exported Resolve FCP 7 XML timeline                                                                                                                                                                 | auto-matched                             |
+| `--output`         | `-o`  | Output XML path                                                                                                                                                                                             | `<timeline>_highlights_t<threshold>.xml` |
+| `--name`           | `-n`  | Output sequence name in Resolve                                                                                                                                                                             | `"<name> - Highlights (t=<threshold>)"`  |
+| `--pre`            |       | Buffer before each action event (seconds)                                                                                                                                                                   | `3.0`                                    |
+| `--post`           |       | Buffer after each action event (seconds)                                                                                                                                                                    | `2.0`                                    |
+| `--sensitivity`    | `-s`  | Preset: `low` \| `medium` \| `high`                                                                                                                                                                         | `medium`                                 |
+| `--threshold`      |       | Custom trigger score (overrides sensitivity trigger)                                                                                                                                                        | from sensitivity                         |
+| `--min-duration`   |       | Minimum active motion duration to keep (seconds)                                                                                                                                                            | `0.4`                                    |
+| `--merge-gap`      |       | Merge motion bursts closer than this gap (seconds)                                                                                                                                                          | `3.0`                                    |
+| `--gap`            |       | Empty gap inserted between separate events on timeline (seconds)                                                                                                                                            | `0`                                      |
+| `--sample-fps`     |       | Frames per second to analyze in proxy                                                                                                                                                                       | `4`                                      |
+| `--keyframes`      |       | Decode proxy keyframes only                                                                                                                                                                                 | `false`                                  |
+| `--hwaccel`        |       | FFmpeg hardware decode: `none` \| `auto` \| platform name (Windows: `d3d11va`, `cuda`; macOS: `videotoolbox`; Linux: `vaapi`)                                                                               | `none`                                   |
+| `--roi`            |       | Normalized detection area 0..1 where 0.5 is the center of frame (e.g. `0.1,0.2,0.8,0.8`)                                                                                                                    | full frame                               |
+| `--no-markers`     |       | Omit peak-motion timeline markers from output XML                                                                                                                                                           | `false`                                  |
 | `--markers-only`   |       | Emit only peak-motion markers (no clip slicing): `resolve` (default) writes a Resolve EDL marker list; `avid` writes an Avid tab-separated text file; `xml` writes a Resolve FCP 7 XML marker-only timeline | `resolve`                                |
-| `--markers-offset` |       | Offset applied to marker timecodes on output: `HH:MM:SS:FF`, `+HH:MM:SS:FF`, `-HH:MM:SS:FF` (timecode offset) or a frame count (e.g. `-90000`)       | `0`                                      |
-| `--reanalyze`      |       | Ignore cached `<proxy>.analysis.json` and re-scan proxy video                                                                                        | `false`                                  |
-| `--save-analysis`  |       | Override path where motion analysis JSON cache is saved                                                                                              | `<proxy>.analysis.json`                  |
-| `--from-analysis`  |       | Re-segment & export XML from a specific analysis JSON file                                                                                           | —                                        |
-| `--export-stills`  |       | Save JPEG thumbnail from proxy at each event's peak frame                                                                                            | —                                        |
-| `--dry-run`        |       | Print detected sections without writing output XML file                                                                                              | `false`                                  |
-| `--verbose`        | `-v`  | Print each detected event as it is found (default: summary only)                                                                                     | `off`                                    |
-| `--ffmpeg`         |       | Path to ffmpeg executable                                                                                                                            | auto-detected                            |
-| `--ffprobe`        |       | Path to ffprobe executable                                                                                                                           | auto-detected                            |
-| `--help`           | `-h`  | Show help message                                                                                                                                    | —                                        |
+| `--markers-offset` |       | Offset applied to marker timecodes on output: `HH:MM:SS:FF`, `+HH:MM:SS:FF`, `-HH:MM:SS:FF` (timecode offset) or a frame count (e.g. `-90000`)                                                              | `0`                                      |
+| `--reanalyze`      |       | Ignore cached `<proxy>.analysis.json` and re-scan proxy video                                                                                                                                               | `false`                                  |
+| `--save-analysis`  |       | Override path where motion analysis JSON cache is saved                                                                                                                                                     | `<proxy>.analysis.json`                  |
+| `--from-analysis`  |       | Re-segment & export XML from a specific analysis JSON file                                                                                                                                                  | —                                        |
+| `--export-stills`  |       | Save JPEG thumbnail from proxy at each event's peak frame                                                                                                                                                   | —                                        |
+| `--dry-run`        |       | Print detected sections without writing output XML file                                                                                                                                                     | `false`                                  |
+| `--verbose`        | `-v`  | Print each detected event as it is found (default: summary only)                                                                                                                                            | `off`                                    |
+| `--ffmpeg`         |       | Path to ffmpeg executable                                                                                                                                                                                   | auto-detected                            |
+| `--ffprobe`        |       | Path to ffprobe executable                                                                                                                                                                                  | auto-detected                            |
+| `--help`           | `-h`  | Show help message                                                                                                                                                                                           | —                                        |
 
 ### Processing multiple videos
 
@@ -121,31 +121,37 @@ jumpcut *.mp4 --threshold 20 --dry-run
 
 `--markers-only` emits only the detected peak-motion markers and skips clip slicing entirely. Three output formats are supported:
 
-- `--markers-only` (or `--markers-only resolve`) — writes a Resolve EDL marker list (`.edl`), the default format. EDL is a simple text format with `TITLE:`, `FCM: NON-DROP FRAME`, and per-event entries with timecodes plus `|C:<color>`, `|M:<name>`, `|D:<duration>` tags. Output: `<timeline>_markers.edl`.
-- `--markers-only avid` — writes an Avid-style tab-separated text file matching Avid's marker export format with 8 columns: `USERNAME<TAB>TIMECODE<TAB>TRACK<TAB>COLOUR<TAB>MARKER COMMENT<TAB>MARKER DURATION<TAB>MARKER NAME<TAB>COLOUR`. Defaults: Username=`Jumpcut`, Track=`V1`, Colour=`Cyan`, Marker duration=`0`, Marker Name=`Motion N`, Marker Comment=`Peak motion score: X.X`. Output: `<timeline>_markers.txt`.
-- `--markers-only xml` — writes a Resolve FCP 7 XML timeline containing only `<sequence>` + `<marker>` elements (no clipitems), re-importable into Resolve as a marker-only timeline. Output: `<timeline>_markers.xml`.
+- `--markers-only` (or `--markers-only resolve`) — writes a Resolve-formatted EDL marker list (`.edl`), the default format.
+- `--markers-only avid` — writes an Avid-style tab-separated text file matching Avid's marker export format.
+- `--markers-only xml` — writes a Resolve FCP 7 XML marker-only timeline.
+
+`--markers-only` can run without a timeline XML. When no `<proxy>.xml` is found (and none is given via `--timeline` or a positional argument), the proxy file is treated as a single clip. This is useful for quickly generating marker lists from a proxy video alone.
 
 `--markers-offset <tc|frames>` applies a timecode or frame-count offset to every marker's timeline position before output. Accepts `HH:MM:SS:FF`, `+HH:MM:SS:FF`, `-HH:MM:SS:FF` (timecode offset) or a frame count (e.g. `-90000`). Useful when the proxy video's timecode doesn't match the source timeline's timecode.
 
 The marker is placed at each event's peak frame, and the comment records the peak motion score. `--markers-only` implies markers are on, so it cannot be combined with `--no-markers`. Use `--output` to override the default output path, and `--dry-run` to preview without writing.
 
 ```powershell
-# Resolve EDL marker list (default format)
+# Resolve EDL marker list (default format, with timeline)
 .\jumpcut.cmd "examples\261129_GP1.mp4" "examples\261129_GP1.xml" --markers-only
-# writes 261129_GP1_markers.edl
+# writes 261129_GP1_markers.edl (Resolve marker EDL format)
+
+# Resolve EDL marker list (without timeline; rate/duration derived from proxy)
+.\jumpcut.cmd "examples\261129_GP1.mp4" --markers-only
+# writes 261129_GP1_markers.edl (Resolve marker EDL format)
 
 # Resolve FCP 7 XML marker-only timeline
 .\jumpcut.cmd "examples\261129_GP1.mp4" "examples\261129_GP1.xml" --markers-only xml
 # writes 261129_GP1_markers.xml
 
-# Avid tab-separated marker text
-.\jumpcut.cmd "examples\261129_GP1.mp4" "examples\261129_GP1.xml" --markers-only avid -o markers.txt
+# Avid tab-separated marker text (without timeline)
+.\jumpcut.cmd "examples\261129_GP1.mp4" --markers-only avid -o markers.txt
 
 # Avid markers with a +1 hour timecode offset
-.\jumpcut.cmd "examples\261129_GP1.mp4" "examples\261129_GP1.xml" --markers-only avid --markers-offset +01:00:00:00 -o markers_offset.txt
+.\jumpcut.cmd "examples\261129_GP1.mp4" --markers-only avid --markers-offset +01:00:00:00 -o markers_offset.txt
 
 # Avid markers with a -90000 frame offset
-.\jumpcut.cmd "examples\261129_GP1.mp4" "examples\261129_GP1.xml" --markers-only avid --markers-offset -90000 -o markers_offset.txt
+.\jumpcut.cmd "examples\261129_GP1.mp4" --markers-only avid --markers-offset -90000 -o markers_offset.txt
 ```
 
 ### Sensitivity Presets

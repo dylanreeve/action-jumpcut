@@ -215,30 +215,44 @@ test("emitMarkers xml places markers at peak frames", () => {
 test("defaultMarkersOutputPath derives name per format", () => {
   const dir = "/tmp/proj";
   const tl = path.join(dir, "show.xml");
+  const px = path.join(dir, "show.mp4");
   assert.equal(
-    defaultMarkersOutputPath(tl, null, "resolve"),
+    defaultMarkersOutputPath(tl, px, null, "resolve"),
     path.join(dir, "show_markers.edl"),
   );
   assert.equal(
-    defaultMarkersOutputPath(tl, null, "avid"),
+    defaultMarkersOutputPath(tl, px, null, "avid"),
     path.join(dir, "show_markers.txt"),
   );
   assert.equal(
-    defaultMarkersOutputPath(tl, null, "xml"),
+    defaultMarkersOutputPath(tl, px, null, "xml"),
     path.join(dir, "show_markers.xml"),
   );
   // --output overrides
   assert.equal(
-    defaultMarkersOutputPath(tl, "/custom/out.edl", "resolve"),
+    defaultMarkersOutputPath(tl, px, "/custom/out.edl", "resolve"),
     path.resolve("/custom/out.edl"),
   );
   assert.equal(
-    defaultMarkersOutputPath(tl, "/custom/out.txt", "avid"),
+    defaultMarkersOutputPath(tl, px, "/custom/out.txt", "avid"),
     path.resolve("/custom/out.txt"),
   );
   assert.equal(
-    defaultMarkersOutputPath(tl, "/custom/out.xml", "xml"),
+    defaultMarkersOutputPath(tl, px, "/custom/out.xml", "xml"),
     path.resolve("/custom/out.xml"),
+  );
+  // No timeline: uses proxy stem
+  assert.equal(
+    defaultMarkersOutputPath(null, px, null, "resolve"),
+    path.join(dir, "show_markers.edl"),
+  );
+  assert.equal(
+    defaultMarkersOutputPath(null, px, null, "avid"),
+    path.join(dir, "show_markers.txt"),
+  );
+  assert.equal(
+    defaultMarkersOutputPath(null, px, null, "xml"),
+    path.join(dir, "show_markers.xml"),
   );
 });
 
@@ -500,3 +514,25 @@ test("runCli --markers-only --no-markers is rejected", async () => {
     /--markers-only cannot be combined with --no-markers/,
   );
 });
+
+test("runCli without timeline and without --markers-only throws an error", async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "jumpcut-notimeline-"));
+  try {
+    const noTimelineProxy = path.join(tmpDir, "no_timeline_here.mp4");
+    // File doesn't exist; expandGlobs passes it through, no auto-matched XML.
+    await assert.rejects(
+      runCli([noTimelineProxy], { stdout: new PassThrough() }),
+      /Could not find matching XML timeline/,
+    );
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("runCli --markers-only without timeline is accepted by parseArgs", () => {
+  const tmpDir = path.join(os.tmpdir(), "jumpcut-notimeline2");
+  const opts = parseArgs([path.join(tmpDir, "video.mp4"), "--markers-only"]);
+  assert.equal(opts.markersOnly, true);
+  assert.equal(opts.markersFormat, "resolve");
+});
+

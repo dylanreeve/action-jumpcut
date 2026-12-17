@@ -9,15 +9,8 @@ function markerName(eventNumber) {
   return `Motion ${eventNumber}`;
 }
 
-// Resolve EDL color cycle used for exported markers.
-const EDL_COLORS = [
-  "ResolveColorRed",
-  "ResolveColorGreen",
-  "ResolveColorBlue",
-  "ResolveColorYellow",
-  "ResolveColorCyan",
-  "ResolveColorMagenta",
-];
+// Resolve EDL marker color used for every exported marker.
+const EDL_MARKER_COLOR = "ResolveColorBlue";
 
 // Avid text-marker color used for every exported marker, matching the Avid
 // export example (examples/261128_GP2_markers-out.txt).
@@ -187,8 +180,7 @@ export function emitMarkers(events, parsedTimeline, format, offsetFrames = 0) {
     const reelStr = String(reelId).padStart(3, "0");
     const edlLine = `${eventNumStr}  ${reelStr}      V     C        ${tc} ${outTc} ${tc} ${outTc}  `;
 
-    const color = EDL_COLORS[idx % EDL_COLORS.length];
-    const markerLine = `${markerComment(ev.peakScore)} |C:${color} |M:${markerName(eventNumber)} |D:1`;
+    const markerLine = `${markerComment(ev.peakScore)} |C:${EDL_MARKER_COLOR} |M:${markerName(eventNumber)} |D:1`;
 
     lines.push(edlLine, markerLine, "");
   });

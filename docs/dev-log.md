@@ -1,5 +1,24 @@
 # Dev Log
 
+## 2026-12-16 — `--markers-only` without timeline XML
+
+**Goal:** Let `jumpcut` run `--markers-only` even when no Resolve FCP 7 XML timeline is available. The proxy file is treated as a single clip with a virtual timeline derived from ffprobe (frame rate and duration). Output files are named after the proxy stem (`<proxy>_markers.<ext>`).
+
+### Changes (`src/cli.mjs`)
+- `buildFilePairs`: when `--markers-only` is set and no timeline XML is found (explicit `--timeline`, positional `.xml`, or auto-matched `<proxy>.xml`), creates a pair with `timelinePath: null` instead of throwing. Without `--markers-only`, the existing "Could not find matching XML timeline" error is preserved.
+- `processOne`: when `timelinePath` is null and `--markers-only` is set, probes the proxy video with ffprobe to get duration and FPS, builds a synthetic timeline model (`sequenceName` = proxy basename, `sequenceDurationFrames`, `sequenceRate`, empty `cutBoundariesSec`/`clipSummaries`), loads an existing `<proxy>.analysis.json` cache if present (skipping re-analysis when valid) or saves a fresh one after analyzing, so markers can be re-generated with different thresholds later via `--from-analysis`, and proceeds directly to motion analysis + marker emission.
+- `defaultMarkersOutputPath(timelinePath, proxyPath, explicitOutput, format)`: added `proxyPath` parameter; when `timelinePath` is null, derives the output name from the proxy stem.
+- Help text documents that `--markers-only` runs without a timeline XML.
+
+### Tests (`test/markers.test.mjs`)
+- `defaultMarkersOutputPath` with null `timelinePath` uses proxy stem.
+- `runCli` without timeline and without `--markers-only` throws "Could not find matching XML timeline".
+- `parseArgs` with `--markers-only` and no timeline argument parses correctly.
+
+### Docs (`README.md`)
+- "Markers-only output" section updated: documents no-timeline mode, proxy-derived rate/duration, and output naming (`<proxy>_markers.<ext>`).
+- Added CLI examples for no-timeline markers-only (EDL, Avid).
+
 ## 2026-12-16 — `--markers-only` format restructuring (resolve = EDL default)
 
 **Goal:** Change `--markers-only` default output from Resolve FCP 7 XML to Resolve EDL, and add `xml` as an explicit format option for FCP7 XML output.

@@ -67,7 +67,9 @@ Options:
   --markers-only [resolve|avid|xml] Emit only peak-motion markers (no clip slicing):
                                 resolve (default) writes a Resolve EDL marker list;
                                 avid writes an Avid tab-separated text file;
-                                xml writes a Resolve FCP 7 XML marker-only timeline
+                                xml writes a Resolve FCP 7 XML marker-only timeline.
+                                Runs without a timeline XML; rate/duration derived
+                                from the proxy via ffprobe.
   --markers-offset <tc|frames>  Offset applied to marker timecodes on output:
                                 HH:MM:SS:FF, +HH:MM:SS:FF, -HH:MM:SS:FF
                                 (timecode offset) or a frame count (e.g. -90000)
@@ -381,10 +383,11 @@ export function defaultOutputPath(timelinePath, explicitOutput, thresholdTag) {
   return path.join(dir, `${stem}_highlights_t${thresholdTag}.xml`);
 }
 
-export function defaultMarkersOutputPath(timelinePath, explicitOutput, format) {
+export function defaultMarkersOutputPath(timelinePath, proxyPath, explicitOutput, format) {
   if (explicitOutput) return path.resolve(explicitOutput);
-  const dir = path.dirname(timelinePath);
-  const stem = path.basename(timelinePath, path.extname(timelinePath));
+  const basePath = timelinePath || proxyPath;
+  const dir = path.dirname(basePath);
+  const stem = path.basename(basePath, path.extname(basePath));
   const ext = format === "avid" ? ".txt" : format === "xml" ? ".xml" : ".edl";
   return path.join(dir, `${stem}_markers${ext}`);
 }
@@ -708,9 +711,15 @@ async function buildFilePairs(opts) {
       }
     }
     if (!timelinePath) {
-      throw new Error(
-        `Could not find matching XML timeline for "${path.basename(proxy)}". Pass it explicitly: jumpcut <proxy.mp4> <timeline.xml>`,
-      );
+      if (opts.markersOnly) {
+        // Markers-only mode can run without a timeline XML; the proxy file
+        // is treated as a single clip with rate/duration derived via ffprobe.
+        timelinePath = null;
+      } else {
+        throw new Error(
+          `Could not find matching XML timeline for "${path.basename(proxy)}". Pass it explicitly: jumpcut <proxy.mp4> <timeline.xml>`,
+        );
+      }
     }
     pairs.push({ proxyPath: proxy, timelinePath, fromAnalysis: false });
   }
@@ -762,61 +771,259 @@ async function processOne(opts, pair, io, multi) {
     );
   } else {
     const proxyStat = await fs.stat(proxyPath);
-    const timelineXmlText = await fs.readFile(timelinePath, "utf8");
-    parsedTimeline = parseResolveXml(timelineXmlText);
+    let needAnalysis = true;
+    let cachePath;
 
-    const timelineDurationSec =
-      parsedTimeline.sequenceDurationFrames /
-      parsedTimeline.sequenceRate.exactFps;
-
-    const cachePath = opts.saveAnalysis
-      ? path.resolve(opts.saveAnalysis)
-      : defaultCachePath(proxyPath);
-
-    let reusedCache = false;
-    if (!opts.reanalyze) {
-      const cacheCheck = await tryLoadValidCache(cachePath, proxyStat, opts);
-      if (cacheCheck.hit) {
-        reusedCache = true;
-        samples = cacheCheck.cached.samples;
-        proxyDurationSec =
-          cacheCheck.cached.proxyDurationSec || timelineDurationSec;
-        out.write(
-          `Timeline: "${parsedTimeline.sequenceName}" (${parsedTimeline.clipSummaries.length} clip(s), ${formatDuration(timelineDurationSec)} @ ${parsedTimeline.sequenceRate.exactFps}fps)\n`,
-        );
-        out.write(
-          `Using cached analysis: ${cachePath} (${samples.length} samples; pass --reanalyze to re-scan)\n`,
-        );
-      } else if (cacheCheck.reason) {
-        out.write(
-          `Existing cache ignored (${cacheCheck.reason}); re-analyzing proxy.\n`,
+    if (timelinePath === null) {
+      // Markers-only without a timeline XML: treat the proxy as a single clip
+      // with a virtual timeline derived from ffprobe.
+      if (!opts.markersOnly) {
+        throw new Error(
+          "A timeline XML is required unless --markers-only is used.",
         );
       }
-    }
-
-    if (!reusedCache) {
       const tools = await resolveFfmpegTools({
         ffmpegPath: opts.ffmpegPath,
         ffprobePath: opts.ffprobePath,
       });
       ffmpegPath = tools.ffmpegPath;
-
       const proxyProbe = await probeVideo(tools.ffprobePath, proxyPath);
       proxyDurationSec = proxyProbe.durationSec;
-
-      out.write(
-        `Timeline: "${parsedTimeline.sequenceName}" (${parsedTimeline.clipSummaries.length} clip(s), ${formatDuration(timelineDurationSec)} @ ${parsedTimeline.sequenceRate.exactFps}fps)\n`,
-      );
+      const seqFps = proxyProbe.fps;
+      parsedTimeline = {
+        sequenceName: path.basename(proxyPath, path.extname(proxyPath)),
+        sequenceDurationFrames: Math.round(proxyDurationSec * seqFps),
+        sequenceRate: { timebase: Math.round(seqFps), exactFps: seqFps },
+        cutBoundariesSec: [],
+        clipSummaries: [],
+      };
       out.write(
         `Proxy:    ${path.basename(proxyPath)} (${proxyProbe.width}x${proxyProbe.height} @ ${proxyProbe.fps.toFixed(2).replace(/\.00$/, "")}fps, ${formatDuration(proxyDurationSec)})\n`,
       );
+      out.write(
+        `Timeline: "${parsedTimeline.sequenceName}" (no timeline XML; derived from proxy, ${formatDuration(proxyDurationSec)} @ ${parsedTimeline.sequenceRate.exactFps}fps)\n`,
+      );
+      samples = [];
+      cachePath = opts.saveAnalysis
+        ? path.resolve(opts.saveAnalysis)
+        : defaultCachePath(proxyPath);
 
-      if (Math.abs(proxyDurationSec - timelineDurationSec) > 2.0) {
-        err.write(
-          `Warning: Proxy duration (${formatDuration(proxyDurationSec)}) differs from timeline XML duration (${formatDuration(timelineDurationSec)}).\n`,
-        );
+      if (!opts.reanalyze) {
+        const cacheCheck = await tryLoadValidCache(cachePath, proxyStat, opts);
+        if (cacheCheck.hit) {
+          needAnalysis = false;
+          samples = cacheCheck.cached.samples;
+          proxyDurationSec =
+            cacheCheck.cached.proxyDurationSec ||
+            parsedTimeline.sequenceDurationFrames /
+              parsedTimeline.sequenceRate.exactFps;
+          out.write(
+            `Timeline: "${parsedTimeline.sequenceName}" (no timeline XML; derived from proxy, ${formatDuration(proxyDurationSec)} @ ${parsedTimeline.sequenceRate.exactFps}fps)\n`,
+          );
+          out.write(
+            `Using cached analysis: ${cachePath} (${samples.length} samples; pass --reanalyze to re-scan)\n`,
+          );
+        } else if (cacheCheck.reason) {
+          out.write(
+            `Existing cache ignored (${cacheCheck.reason}); re-analyzing proxy.\n`,
+          );
+        }
+      }
+    } else {
+      const timelineXmlText = await fs.readFile(timelinePath, "utf8");
+      parsedTimeline = parseResolveXml(timelineXmlText);
+
+      const timelineDurationSec =
+        parsedTimeline.sequenceDurationFrames /
+        parsedTimeline.sequenceRate.exactFps;
+
+      const cachePath = opts.saveAnalysis
+        ? path.resolve(opts.saveAnalysis)
+        : defaultCachePath(proxyPath);
+
+      let reusedCache = false;
+      if (!opts.reanalyze) {
+        const cacheCheck = await tryLoadValidCache(cachePath, proxyStat, opts);
+        if (cacheCheck.hit) {
+          reusedCache = true;
+          needAnalysis = false;
+          samples = cacheCheck.cached.samples;
+          proxyDurationSec =
+            cacheCheck.cached.proxyDurationSec || timelineDurationSec;
+          out.write(
+            `Timeline: "${parsedTimeline.sequenceName}" (${parsedTimeline.clipSummaries.length} clip(s), ${formatDuration(timelineDurationSec)} @ ${parsedTimeline.sequenceRate.exactFps}fps)\n`,
+          );
+          out.write(
+            `Using cached analysis: ${cachePath} (${samples.length} samples; pass --reanalyze to re-scan)\n`,
+          );
+        } else if (cacheCheck.reason) {
+          out.write(
+            `Existing cache ignored (${cacheCheck.reason}); re-analyzing proxy.\n`,
+          );
+        }
       }
 
+      if (needAnalysis) {
+        const tools = await resolveFfmpegTools({
+          ffmpegPath: opts.ffmpegPath,
+          ffprobePath: opts.ffprobePath,
+        });
+        ffmpegPath = tools.ffmpegPath;
+
+        const proxyProbe = await probeVideo(tools.ffprobePath, proxyPath);
+        proxyDurationSec = proxyProbe.durationSec;
+
+        out.write(
+          `Timeline: "${parsedTimeline.sequenceName}" (${parsedTimeline.clipSummaries.length} clip(s), ${formatDuration(timelineDurationSec)} @ ${parsedTimeline.sequenceRate.exactFps}fps)\n`,
+        );
+        out.write(
+          `Proxy:    ${path.basename(proxyPath)} (${proxyProbe.width}x${proxyProbe.height} @ ${proxyProbe.fps.toFixed(2).replace(/\.00$/, "")}fps, ${formatDuration(proxyDurationSec)})\n`,
+        );
+
+        if (Math.abs(proxyDurationSec - timelineDurationSec) > 2.0) {
+          err.write(
+            `Warning: Proxy duration (${formatDuration(proxyDurationSec)}) differs from timeline XML duration (${formatDuration(timelineDurationSec)}).\n`,
+          );
+        }
+
+        const analysisW = 320;
+        const analysisH = 180;
+        out.write(
+          `Analyzing at ${opts.keyframesOnly ? "keyframes-only" : `${opts.sampleFps} fps`} (${analysisW}x${analysisH}), sensitivity=${opts.sensitivity} (trigger=${thresholdTag}, sustain=${formatThresholdTag(sustainScore)})...\n`,
+        );
+
+        const analyzer = new MotionAnalyzer({
+          width: analysisW,
+          height: analysisH,
+          pixelThreshold: preset.pixelThreshold,
+          roi: opts.roi,
+        });
+        const liveCounter = new LiveEventCounter({
+          triggerScore,
+          sustainScore,
+          mergeGapSec: opts.mergeGap,
+        });
+
+        const cutBoundaries = parsedTimeline.cutBoundariesSec;
+        let nextCutIdx = 0;
+        const t0 = Date.now();
+        const isTty = Boolean(out.isTTY);
+        let lastReportMs = t0;
+        let lastLineLen = 0;
+
+        const formatStatus = (ts, elapsedSec, liveEvents) => {
+          const frac =
+            proxyDurationSec > 0 ? Math.min(1, ts / proxyDurationSec) : 0;
+          const pct = (frac * 100).toFixed(1).padStart(5);
+          const speed = elapsedSec > 0.2 ? ts / elapsedSec : 0;
+          const etaSec =
+            speed > 0 ? Math.max(0, (proxyDurationSec - ts) / speed) : 0;
+          const bar = renderProgressBar(frac);
+          return (
+            `${bar} ${pct}% | ${formatDuration(ts)} / ${formatDuration(proxyDurationSec)}` +
+            ` | ${speed.toFixed(1)}x | ETA ${formatDuration(etaSec)} | events: ${liveEvents}`
+          );
+        };
+
+        const { ptsTimes } = await streamGrayFrames(
+          ffmpegPath,
+          proxyPath,
+          {
+            sampleFps: opts.sampleFps,
+            width: analysisW,
+            height: analysisH,
+            keyframesOnly: opts.keyframesOnly,
+            hwaccel: opts.hwaccel,
+            durationSec: proxyDurationSec,
+          },
+          ({ data, timestampSec }) => {
+            while (
+              nextCutIdx < cutBoundaries.length &&
+              timestampSec >= cutBoundaries[nextCutIdx]
+            ) {
+              analyzer.reset();
+              liveCounter.resetBoundary();
+              nextCutIdx += 1;
+            }
+            const metrics = analyzer.processFrame(data);
+            const liveEvents = liveCounter.update(timestampSec, metrics.score);
+            samples.push({
+              timestampSec,
+              score: metrics.score,
+              globalPct: metrics.globalPct,
+              clusterPct: metrics.clusterPct,
+            });
+
+            const now = Date.now();
+            const intervalMs = isTty ? 400 : 5000;
+            if (now - lastReportMs >= intervalMs) {
+              lastReportMs = now;
+              const status = formatStatus(
+                timestampSec,
+                (now - t0) / 1000,
+                liveEvents,
+              );
+              if (isTty) {
+                const padded = status.padEnd(lastLineLen);
+                lastLineLen = status.length;
+                out.write(`\r${padded}`);
+              } else {
+                out.write(`  ${status}\n`);
+              }
+            }
+          },
+        );
+
+        if (ptsTimes && ptsTimes.length > 0) {
+          for (let i = 0; i < Math.min(samples.length, ptsTimes.length); i += 1) {
+            samples[i].timestampSec = ptsTimes[i];
+          }
+        }
+
+        const elapsedSec = (Date.now() - t0) / 1000;
+        const speedMult = elapsedSec > 0 ? proxyDurationSec / elapsedSec : 0;
+        if (isTty) {
+          const doneLine = formatStatus(
+            proxyDurationSec,
+            elapsedSec,
+            liveCounter.count,
+          );
+          out.write(`\r${doneLine.padEnd(lastLineLen)}\n`);
+        }
+        out.write(
+          `Decoded & analyzed ${samples.length} sample frames in ${elapsedSec.toFixed(1)}s (${speedMult.toFixed(1)}x realtime)\n`,
+        );
+
+        await fs.mkdir(path.dirname(cachePath), { recursive: true });
+        await fs.writeFile(
+          cachePath,
+          JSON.stringify(
+            {
+              version: 3,
+              createdAt: new Date().toISOString(),
+              proxyPath,
+              proxySize: proxyStat.size,
+              proxyMtimeMs: proxyStat.mtimeMs,
+              timelinePath,
+              proxyDurationSec,
+              sampleFps: opts.sampleFps,
+              keyframesOnly: opts.keyframesOnly,
+              roi: opts.roi,
+              samples,
+            },
+            null,
+            2,
+          ),
+          "utf8",
+        );
+        out.write(`Saved analysis cache to ${cachePath}\n`);
+      }
+    }
+
+    if (timelinePath === null && needAnalysis) {
+      // For null timeline, we already probed in the null branch above.
+      // ffmpegPath is set, proxyDurationSec is set, samples is empty.
+      // Just need to run the analysis loop.
       const analysisW = 320;
       const analysisH = 180;
       out.write(
@@ -925,29 +1132,31 @@ async function processOne(opts, pair, io, multi) {
         `Decoded & analyzed ${samples.length} sample frames in ${elapsedSec.toFixed(1)}s (${speedMult.toFixed(1)}x realtime)\n`,
       );
 
-      await fs.mkdir(path.dirname(cachePath), { recursive: true });
-      await fs.writeFile(
-        cachePath,
-        JSON.stringify(
-          {
-            version: 3,
-            createdAt: new Date().toISOString(),
-            proxyPath,
-            proxySize: proxyStat.size,
-            proxyMtimeMs: proxyStat.mtimeMs,
-            timelinePath,
-            proxyDurationSec,
-            sampleFps: opts.sampleFps,
-            keyframesOnly: opts.keyframesOnly,
-            roi: opts.roi,
-            samples,
-          },
-          null,
-          2,
-        ),
-        "utf8",
-      );
-      out.write(`Saved analysis cache to ${cachePath}\n`);
+      if (cachePath) {
+        await fs.mkdir(path.dirname(cachePath), { recursive: true });
+        await fs.writeFile(
+          cachePath,
+          JSON.stringify(
+            {
+              version: 3,
+              createdAt: new Date().toISOString(),
+              proxyPath,
+              proxySize: proxyStat.size,
+              proxyMtimeMs: proxyStat.mtimeMs,
+              timelinePath: null,
+              proxyDurationSec,
+              sampleFps: opts.sampleFps,
+              keyframesOnly: opts.keyframesOnly,
+              roi: opts.roi,
+              samples,
+            },
+            null,
+            2,
+          ),
+          "utf8",
+        );
+        out.write(`Saved analysis cache to ${cachePath}\n`);
+      }
     }
   }
 
@@ -1014,6 +1223,7 @@ async function processOne(opts, pair, io, multi) {
     );
     const outputPath = defaultMarkersOutputPath(
       timelinePath,
+      proxyPath,
       opts.output,
       opts.markersFormat,
     );
